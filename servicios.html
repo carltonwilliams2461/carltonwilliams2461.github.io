@@ -8,57 +8,165 @@
 <style>
   :root{
     --navy:#0D1B2A; --navy2:#12263A; --navy3:#1B3A56;
-    --gold:#C9A227; --golddark:#8A6D1F;
+    --gold:#C9A227; --gold2:#E5C158; --golddark:#8A6D1F;
     --ink:#F2F0E9; --muted:#C7CEDA; --line:#2A435F;
   }
   *{margin:0;padding:0;box-sizing:border-box}
+  html{scroll-behavior:smooth}
   body{background:var(--navy);color:var(--ink);font-family:Georgia,'Times New Roman',serif;line-height:1.65}
-  .wrap{max-width:920px;margin:0 auto;padding:0 22px}
-  header{background:linear-gradient(180deg,var(--navy2),var(--navy));border-bottom:3px solid var(--gold);padding:56px 0 44px;text-align:center}
-  .brand{font-family:Helvetica,Arial,sans-serif;font-weight:bold;letter-spacing:2px;color:var(--gold);font-size:15px;text-transform:uppercase}
-  h1{font-size:34px;line-height:1.25;margin:18px 0 12px;color:#FFFFFF}
-  .tagline{font-family:Helvetica,Arial,sans-serif;font-size:16px;color:var(--muted)}
-  .rule{width:90px;height:3px;background:var(--gold);margin:22px auto 0}
-  section{padding:42px 0 8px}
-  h2{font-size:24px;color:var(--gold);margin-bottom:16px;line-height:1.3}
-  h3{font-size:18px;color:#FFFFFF;margin-bottom:8px}
-  p{margin-bottom:14px;color:var(--ink)}
-  .muted{color:var(--muted)}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 22px}
   strong{color:#FFFFFF}
-  .record{background:var(--navy2);border:1px solid var(--line);border-left:4px solid var(--gold);padding:26px 28px;margin:8px 0 10px}
-  .cards{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:6px}
-  .card{background:var(--navy2);border:1px solid var(--line);padding:22px 22px 12px}
-  .card h3{color:var(--gold)}
-  .card p{color:var(--muted);font-size:15.5px}
-  ol.steps{margin:0 0 14px 22px}
-  ol.steps li{margin-bottom:10px}
-  .callout{background:var(--navy3);border:1px solid var(--golddark);padding:20px 24px 8px;margin:18px 0}
-  .btn{display:inline-block;font-family:Helvetica,Arial,sans-serif;font-weight:bold;text-decoration:none;padding:13px 26px;margin:6px 8px 6px 0;border:2px solid var(--gold)}
-  .btn-gold{background:var(--gold);color:var(--navy)}
+  h2{font-size:26px;color:var(--gold);line-height:1.3}
+  h3{font-size:18px;color:#FFFFFF}
+  p{margin-bottom:14px}
+  .muted{color:var(--muted)}
+  a:focus-visible{outline:2px solid var(--gold2);outline-offset:3px}
+
+  /* ---------- top bar ---------- */
+  .topbar{position:sticky;top:0;z-index:20;background:rgba(13,27,42,.96);border-bottom:1px solid var(--line);backdrop-filter:blur(4px)}
+  .topbar-in{display:flex;align-items:center;justify-content:space-between;gap:18px;padding-top:12px;padding-bottom:12px}
+  .brand{font-family:Helvetica,Arial,sans-serif;font-weight:bold;letter-spacing:2px;color:var(--gold);font-size:14px;text-transform:uppercase;white-space:nowrap}
+  .topnav{display:flex;gap:22px;flex-wrap:wrap}
+  .topnav a{font-family:Helvetica,Arial,sans-serif;font-size:13.5px;color:var(--muted);text-decoration:none;letter-spacing:.4px}
+  .topnav a:hover{color:var(--gold2)}
+
+  /* ---------- hero ---------- */
+  header.hero{
+    background:
+      radial-gradient(900px 420px at 85% -10%,rgba(201,162,39,.16),transparent 60%),
+      radial-gradient(700px 500px at -10% 110%,rgba(27,58,86,.85),transparent 60%),
+      linear-gradient(180deg,var(--navy2),var(--navy));
+    border-bottom:3px solid var(--gold);
+    padding:58px 0 54px;
+  }
+  .hero-grid{display:grid;grid-template-columns:1.25fr .85fr;gap:44px;align-items:center}
+  .hero .brand{font-size:15px}
+  h1{font-size:38px;line-height:1.22;margin:16px 0 14px;color:#FFFFFF}
+  .tagline{font-family:Helvetica,Arial,sans-serif;font-size:16.5px;color:var(--muted)}
+  .rule{width:90px;height:3px;background:linear-gradient(90deg,var(--gold),var(--gold2));margin:22px 0 20px}
+  .chips{display:flex;flex-wrap:wrap;gap:9px;margin:4px 0 26px}
+  .chip{font-family:Helvetica,Arial,sans-serif;font-size:12px;font-weight:bold;letter-spacing:1.1px;text-transform:uppercase;color:var(--gold2);border:1px solid var(--golddark);background:rgba(201,162,39,.08);padding:7px 12px;border-radius:999px}
+  .cta-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+  .btn{display:inline-flex;align-items:center;gap:10px;font-family:Helvetica,Arial,sans-serif;font-weight:bold;text-decoration:none;padding:14px 26px;border:2px solid var(--gold);font-size:15.5px;transition:transform .15s ease,background .15s ease,color .15s ease}
+  .btn svg{flex:none}
+  .btn-gold{background:linear-gradient(180deg,var(--gold2),var(--gold));color:var(--navy)}
+  .btn-gold:hover{transform:translateY(-2px)}
   .btn-ghost{background:transparent;color:var(--gold)}
-  .contact-box{text-align:center;background:var(--navy2);border:1px solid var(--line);padding:30px 24px 22px;margin:10px 0 6px}
-  .contact-box a{color:var(--gold)}
-  .contact-line{font-family:Helvetica,Arial,sans-serif;font-size:17px;margin-bottom:8px}
-  footer{border-top:1px solid var(--line);margin-top:44px;padding:24px 0 40px}
-  footer p{font-size:13.5px;color:var(--muted);font-style:italic}
-  @media (max-width:640px){ .cards{grid-template-columns:1fr} h1{font-size:27px} }
+  .btn-ghost:hover{background:rgba(201,162,39,.12);transform:translateY(-2px)}
+  .photo-card{background:var(--navy2);border:1px solid var(--golddark);padding:12px 12px 0;box-shadow:14px 14px 0 rgba(201,162,39,.22)}
+  .photo-card img{display:block;width:100%;height:auto}
+  .photo-cred{padding:14px 6px 16px;font-family:Helvetica,Arial,sans-serif;font-size:13.5px;line-height:1.5;color:var(--muted);text-align:center}
+  .photo-cred strong{color:var(--gold2)}
+
+  /* ---------- sections ---------- */
+  section{padding:52px 0 10px}
+  .sec-head{display:flex;align-items:baseline;gap:16px;margin-bottom:20px}
+  .sec-num{font-family:Helvetica,Arial,sans-serif;font-weight:bold;font-size:15px;color:var(--navy);background:linear-gradient(180deg,var(--gold2),var(--gold));padding:3px 10px;letter-spacing:1px}
+  .sec-head .rule{margin:0;flex:1;height:2px;background:linear-gradient(90deg,var(--golddark),transparent)}
+
+  .record{background:linear-gradient(180deg,var(--navy2),var(--navy3));border:1px solid var(--line);border-left:5px solid var(--gold);padding:30px 32px 18px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+  .record p{color:var(--ink)}
+
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:6px}
+  .card{position:relative;background:var(--navy2);border:1px solid var(--line);border-top:4px solid var(--gold);padding:24px 24px 14px;transition:transform .15s ease,border-color .15s ease}
+  .card:hover{transform:translateY(-4px);border-color:var(--golddark)}
+  .card-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .card .num{font-family:Helvetica,Arial,sans-serif;font-size:30px;font-weight:bold;color:rgba(201,162,39,.4);line-height:1}
+  .card .ic{width:46px;height:46px;border:1px solid var(--golddark);border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--gold);background:rgba(201,162,39,.07)}
+  .card h3{color:var(--gold);margin-bottom:8px}
+  .card p{color:var(--muted);font-size:15.5px}
+
+  /* ---------- steps ---------- */
+  .steps{list-style:none;margin-top:8px;position:relative}
+  .steps:before{content:"";position:absolute;left:27px;top:14px;bottom:14px;width:2px;background:linear-gradient(180deg,var(--gold),var(--golddark))}
+  .steps li{position:relative;display:flex;gap:20px;padding:13px 0;align-items:flex-start}
+  .step-num{flex:none;width:56px;height:56px;border-radius:50%;background:linear-gradient(180deg,var(--gold2),var(--gold));color:var(--navy);font-family:Helvetica,Arial,sans-serif;font-weight:bold;font-size:23px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 5px var(--navy);z-index:1}
+  .step-body{padding-top:12px;color:var(--ink)}
+  .callout{background:var(--navy3);border:1px solid var(--golddark);border-left:5px solid var(--gold);padding:24px 28px 12px;margin:24px 0 4px;display:flex;gap:18px}
+  .callout .ic{flex:none;color:var(--gold);margin-top:4px}
+
+  /* ---------- mid CTA band ---------- */
+  .cta-band{margin:38px 0 6px;background:linear-gradient(90deg,var(--navy3),var(--navy2));border:1px solid var(--golddark);border-left:5px solid var(--gold);padding:26px 30px;display:flex;align-items:center;justify-content:space-between;gap:22px;flex-wrap:wrap}
+  .cta-band p{margin:0;max-width:640px;color:var(--ink)}
+
+  /* ---------- precios ---------- */
+  .price-panel{background:var(--navy2);border:1px solid var(--line);padding:28px 32px 16px;text-align:center}
+  .price-panel p{font-size:17.5px;max-width:760px;margin-left:auto;margin-right:auto}
+
+  /* ---------- muestra ---------- */
+  .downloads{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:8px}
+  .dl{background:var(--navy2);border:1px solid var(--line);border-top:4px solid var(--gold);padding:24px;text-align:center;transition:transform .15s ease,border-color .15s ease}
+  .dl:hover{transform:translateY(-4px);border-color:var(--golddark)}
+  .dl .ic{color:var(--gold);margin-bottom:10px}
+  .dl .filetype{display:inline-block;font-family:Helvetica,Arial,sans-serif;font-size:11.5px;font-weight:bold;letter-spacing:1.5px;color:var(--navy);background:var(--gold);padding:2px 9px;margin-bottom:16px}
+  .dl .btn{display:flex;justify-content:center}
+
+  /* ---------- contacto ---------- */
+  .contact-band{background:linear-gradient(180deg,var(--navy3),var(--navy2));border-top:3px solid var(--gold);margin-top:52px;padding:46px 0 40px;text-align:center}
+  .contact-band h2{margin-bottom:18px}
+  .contact-line{font-family:Helvetica,Arial,sans-serif;font-size:17.5px;margin-bottom:10px}
+  .contact-line a{color:var(--gold2)}
+  .contact-band .btn{margin:14px 0 16px;font-size:17px;padding:16px 34px}
+  .contact-band .muted{max-width:640px;margin:0 auto}
+
+  footer{border-top:1px solid var(--line);padding:24px 0 40px}
+  footer p{font-size:13.5px;color:var(--muted);font-style:italic;margin:0}
+
+  @media (max-width:820px){
+    .hero-grid{grid-template-columns:1fr;gap:30px}
+    h1{font-size:29px}
+    .cards,.downloads{grid-template-columns:1fr}
+    .topnav{display:none}
+    .steps:before{left:23px}
+    .step-num{width:48px;height:48px;font-size:20px}
+    .cta-band{padding:22px}
+    .record,.price-panel{padding:24px 20px 12px}
+  }
 </style>
 </head>
 <body>
 
-<header>
-  <div class="wrap">
+<div class="topbar">
+  <div class="wrap topbar-in">
     <div class="brand">sw4cw Deliveries LLC</div>
-    <h1>Documentos que se leen como lo que son: trabajo de un profesional</h1>
-    <p class="tagline">Redacción de propuestas y documentos comerciales en español e inglés</p>
-    <div class="rule"></div>
+    <nav class="topnav">
+      <a href="#servicios">Nuestros servicios</a>
+      <a href="#como-trabajamos">Cómo trabajamos</a>
+      <a href="#precios">Precios</a>
+      <a href="#muestra">Muestra de nuestro trabajo</a>
+      <a href="#contacto">Contacto</a>
+    </nav>
+  </div>
+</div>
+
+<header class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="brand">sw4cw Deliveries LLC</div>
+      <h1>Documentos que se leen como lo que son: trabajo de un profesional</h1>
+      <p class="tagline">Redacción de propuestas y documentos comerciales en español e inglés</p>
+      <div class="rule"></div>
+      <div class="chips">
+        <span class="chip">más de veinte años</span>
+        <span class="chip">MBA en Tecnología de la Información</span>
+        <span class="chip">veterano del Ejército de los Estados Unidos</span>
+      </div>
+      <div class="cta-row">
+        <a class="btn btn-gold" href="https://wa.me/13468069493"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>Escríbanos por WhatsApp</a>
+        <a class="btn btn-ghost" href="#muestra">Muestra de nuestro trabajo</a>
+      </div>
+    </div>
+    <figure class="photo-card">
+      <img src="sterling-hero.jpg" alt="El redactor principal de sw4cw Deliveries LLC" width="600" height="600">
+      <figcaption class="photo-cred"><strong>Gerente de Registros (Records Manager)</strong> del Departamento de Asuntos de Veteranos de los Estados Unidos (U.S. Department of Veterans Affairs)</figcaption>
+    </figure>
   </div>
 </header>
 
 <div class="wrap">
 
   <section id="record">
-    <h2>Veinte años escribiendo para el gobierno federal de los Estados Unidos</h2>
+    <div class="sec-head"><span class="sec-num">01</span><h2>Veinte años escribiendo para el gobierno federal de los Estados Unidos</h2><span class="rule"></span></div>
     <div class="record">
       <p>Detrás de cada documento que entregamos hay una carrera real. El redactor principal de sw4cw Deliveries LLC escribió documentos oficiales para el gobierno federal de los Estados Unidos durante <strong>más de veinte años</strong>.</p>
       <p>Durante <strong>diez años fue Gerente de Registros (Records Manager) del Departamento de Asuntos de Veteranos de los Estados Unidos (U.S. Department of Veterans Affairs)</strong>, donde redactó y revisó políticas de registros, documentación oficial, documentos de cumplimiento y correspondencia institucional a gran escala — con el nivel de precisión, estructura y control de detalle que exige el gobierno federal. Antes dirigió operaciones de tecnología de información para instalaciones federales de salud y proyectos de telecomunicaciones en el extranjero. Es empleado federal retirado y veterano del Ejército de los Estados Unidos, con un <strong>MBA en Tecnología de la Información</strong> y una licenciatura en Justicia Criminal.</p>
@@ -67,21 +175,25 @@
   </section>
 
   <section id="servicios">
-    <h2>Nuestros servicios</h2>
+    <div class="sec-head"><span class="sec-num">02</span><h2>Nuestros servicios</h2><span class="rule"></span></div>
     <div class="cards">
       <div class="card">
+        <div class="card-top"><span class="num">01</span><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span></div>
         <h3>Propuestas para convocatorias SENACYT</h3>
         <p>Redactamos el documento completo de su propuesta: descripción del proyecto, objetivos, justificación, metodología, presupuesto narrado y anexos, organizados punto por punto según las bases de la convocatoria. Una propuesta bien estructurada no garantiza el financiamiento — pero una propuesta débil sí garantiza que lo descarten antes de evaluar la idea. Nosotros escribimos la suya para que la idea sea lo que se juzgue.</p>
       </div>
       <div class="card">
+        <div class="card-top"><span class="num">02</span><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/><polyline points="9 13 11 15 15 11"/></svg></span></div>
         <h3>Paquetes de licitación en PanamáCompra</h3>
         <p>Preparamos la documentación de su oferta con el orden y el formato que exigen los pliegos: cartas de presentación, propuestas técnicas, descripciones de servicios, cuadros de cumplimiento y documentos de respaldo. Su empresa aporta la capacidad y la experiencia; nosotros la presentamos en papel como se merece.</p>
       </div>
       <div class="card">
+        <div class="card-top"><span class="num">03</span><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></span></div>
         <h3>Planes de negocio</h3>
         <p>Planes de negocio completos y ordenados para solicitudes de financiamiento, inversionistas o socios: descripción del negocio, análisis de mercado, operación, organización y proyecciones presentadas con claridad y sustento. El documento que un evaluador puede leer de principio a fin sin encontrar un solo cabo suelto.</p>
       </div>
       <div class="card">
+        <div class="card-top"><span class="num">04</span><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span></div>
         <h3>Traducción y redacción en español e inglés</h3>
         <p>Traducción profesional de documentos comerciales, legales y técnicos entre español e inglés, y redacción bilingüe de cartas, perfiles de empresa, presentaciones y propuestas de servicios. El mismo cuidado en los dos idiomas: sin traducciones literales que suenan a máquina, sin errores que resten credibilidad.</p>
       </div>
@@ -89,48 +201,66 @@
   </section>
 
   <section id="como-trabajamos">
-    <h2>Cómo trabajamos</h2>
+    <div class="sec-head"><span class="sec-num">03</span><h2>Cómo trabajamos</h2><span class="rule"></span></div>
     <p>Todo el proceso se maneja por correo electrónico y WhatsApp. Usted no tiene que trasladarse ni reunirse con nadie.</p>
     <ol class="steps">
-      <li><strong>Usted nos contacta</strong> y nos cuenta qué documento necesita, para qué convocatoria o trámite, y cuál es su fecha límite.</li>
-      <li><strong>Recibe una cotización por proyecto</strong>, clara y sin compromiso, con precio y tiempo de entrega antes de decidir.</li>
-      <li><strong>Con un anticipo del 50%</strong>, comenzamos la redacción de inmediato.</li>
-      <li><strong>Usted revisa el borrador</strong> y nos indica los ajustes que necesite.</li>
-      <li><strong>Al cancelar el saldo</strong>, le entregamos el documento final — limpio, completo y listo para presentar — en PDF y Word.</li>
+      <li><span class="step-num">1</span><span class="step-body"><strong>Usted nos contacta</strong> y nos cuenta qué documento necesita, para qué convocatoria o trámite, y cuál es su fecha límite.</span></li>
+      <li><span class="step-num">2</span><span class="step-body"><strong>Recibe una cotización por proyecto</strong>, clara y sin compromiso, con precio y tiempo de entrega antes de decidir.</span></li>
+      <li><span class="step-num">3</span><span class="step-body"><strong>Con un anticipo del 50%</strong>, comenzamos la redacción de inmediato.</span></li>
+      <li><span class="step-num">4</span><span class="step-body"><strong>Usted revisa el borrador</strong> y nos indica los ajustes que necesite.</span></li>
+      <li><span class="step-num">5</span><span class="step-body"><strong>Al cancelar el saldo</strong>, le entregamos el documento final — limpio, completo y listo para presentar — en PDF y Word.</span></li>
     </ol>
     <div class="callout">
+      <span class="ic"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 11.5 11 13.5 15 9.5"/></svg></span>
       <p><strong>Nosotros solo escribimos.</strong> La presentación, la carga en plataformas y la entrega ante cualquier institución la realiza usted, desde su propia cuenta y a su nombre. Sus cuentas, sus registros y sus trámites permanecen siempre bajo su control. Nuestros honorarios los paga usted como cliente por el trabajo de redacción — nunca provienen de fondos de ninguna institución.</p>
+    </div>
+    <div class="cta-band">
+      <p>Escríbanos con el tipo de documento que necesita y su fecha límite. Le respondemos con los próximos pasos.</p>
+      <a class="btn btn-gold" href="https://wa.me/13468069493"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>Escríbanos por WhatsApp</a>
     </div>
   </section>
 
   <section id="precios">
-    <h2>Precios</h2>
-    <p>Cada proyecto se cotiza según su alcance, su extensión y su fecha de entrega. No cobramos por hora suelta ni por trámites: <strong>usted paga por el documento terminado</strong>. Solicite su cotización sin compromiso y reciba precio y tiempo de entrega antes de decidir.</p>
-  </section>
-
-  <section id="muestra">
-    <h2>Muestra de nuestro trabajo</h2>
-    <p>Descargue una muestra de redacción — una narrativa de propuesta completa, con presupuesto narrado y sección de evaluación — y juzgue el nivel por usted mismo. También puede descargar nuestra hoja de servicios en una página, lista para guardar o compartir.</p>
-    <p>
-      <a class="btn btn-gold" href="muestra-de-redaccion.pdf">Muestra de redacción (PDF)</a>
-      <a class="btn btn-ghost" href="hoja-de-servicios.pdf">Hoja de servicios (PDF)</a>
-    </p>
-  </section>
-
-  <section id="contacto">
-    <h2>Contacto</h2>
-    <div class="contact-box">
-      <p class="contact-line">Correo: <a href="mailto:contact@sw4cwdeliveriesllc.com">contact@sw4cwdeliveriesllc.com</a></p>
-      <p class="contact-line">WhatsApp: +1 346-806-9493</p>
-      <p><a class="btn btn-gold" href="https://wa.me/13468069493">Escríbanos por WhatsApp</a></p>
-      <p class="muted" style="margin-bottom:2px">Escríbanos con el tipo de documento que necesita y su fecha límite. Le respondemos con los próximos pasos.</p>
+    <div class="sec-head"><span class="sec-num">04</span><h2>Precios</h2><span class="rule"></span></div>
+    <div class="price-panel">
+      <p>Cada proyecto se cotiza según su alcance, su extensión y su fecha de entrega. No cobramos por hora suelta ni por trámites: <strong>usted paga por el documento terminado</strong>. Solicite su cotización sin compromiso y reciba precio y tiempo de entrega antes de decidir.</p>
     </div>
   </section>
 
+  <section id="muestra">
+    <div class="sec-head"><span class="sec-num">05</span><h2>Muestra de nuestro trabajo</h2><span class="rule"></span></div>
+    <p>Descargue una muestra de redacción — una narrativa de propuesta completa, con presupuesto narrado y sección de evaluación — y juzgue el nivel por usted mismo. También puede descargar nuestra hoja de servicios en una página, lista para guardar o compartir.</p>
+    <div class="downloads">
+      <div class="dl">
+        <div class="ic"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></div>
+        <span class="filetype">PDF</span>
+        <a class="btn btn-gold" href="muestra-de-redaccion.pdf"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Muestra de redacción (PDF)</a>
+      </div>
+      <div class="dl">
+        <div class="ic"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></div>
+        <span class="filetype">PDF</span>
+        <a class="btn btn-ghost" href="hoja-de-servicios.pdf"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Hoja de servicios (PDF)</a>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<div class="contact-band" id="contacto">
+  <div class="wrap">
+    <h2>Contacto</h2>
+    <p class="contact-line">Correo: <a href="mailto:contact@sw4cwdeliveriesllc.com">contact@sw4cwdeliveriesllc.com</a></p>
+    <p class="contact-line">WhatsApp: +1 346-806-9493</p>
+    <p><a class="btn btn-gold" href="https://wa.me/13468069493"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>Escríbanos por WhatsApp</a></p>
+    <p class="muted">Escríbanos con el tipo de documento que necesita y su fecha límite. Le respondemos con los próximos pasos.</p>
+  </div>
+</div>
+
+<div class="wrap">
   <footer>
     <p>sw4cw Deliveries LLC es una empresa privada de redacción y preparación de documentos comerciales. No tiene afiliación con SENACYT, PanamáCompra ni ninguna entidad gubernamental, y no presenta solicitudes en nombre de sus clientes: preparamos el documento; el cliente lo presenta bajo su propia cuenta.</p>
   </footer>
-
 </div>
+
 </body>
 </html>
