@@ -66,7 +66,8 @@
      6. Mr. Grumbles' brain (patrol / investigate / chase / search)
      7. Biscuit the cat (a furry alarm system, Night 4+)
      8. Input — keyboard, mouse click-to-move, touch joystick
-     9. Rendering — canvas-drawn house, characters, screens
+     9. Rendering — illustrated art (generated plates + sprites),
+        dynamic lighting, characters, screens
     10. Main loop + debug handle for automated play-testing
    ===================================================================== */
 
@@ -186,6 +187,42 @@ var Snd = {
   click:    function(){ tone(900, 0.05, "square", 0.08); },
   unlockJ:  function(){ var n=[440,554,659,880]; for(var i=0;i<n.length;i++) tone(n[i], 0.14, "triangle", 0.2, null, i*0.09); }
 };
+
+/* ---------------- Illustrated art assets (v2) ----------------
+   Hand-painted plates, textures and sprites generated for this game.
+   Loaded lazily by the browser; imgReady() gates every use and each
+   draw routine falls back to the v1 canvas art until its image lands. */
+var ASSETS = {
+  kid: "assets/kid.png", kid_sneak: "assets/kid_sneak.png",
+  grumbles: "assets/grumbles.png", grumb_angry: "assets/grumb_angry.png",
+  cat: "assets/cat.png", cat_sleep: "assets/cat_sleep.png",
+  pl_kitchen: "assets/pl_kitchen.jpg", pl_dining: "assets/pl_dining.jpg",
+  pl_bedroom: "assets/pl_bedroom.jpg", pl_living: "assets/pl_living.jpg",
+  pl_basement: "assets/pl_basement.jpg", pl_bathroom: "assets/pl_bathroom.jpg",
+  pl_foyer: "assets/pl_foyer.jpg", pl_landing: "assets/pl_landing.jpg",
+  tex_wood: "assets/tex_wood.jpg", tex_wall: "assets/tex_wall.jpg",
+  rug_runner: "assets/rug_runner.png", title: "assets/title.jpg",
+  fridge: "assets/fridge.png", counter: "assets/counter.png", bed: "assets/bed.png",
+  sofa: "assets/sofa.png", armchair: "assets/armchair.png", tv: "assets/tv.png",
+  tub: "assets/tub.png", table: "assets/table.png", crate: "assets/crate.png",
+  stairs: "assets/stairs.png", wardrobe: "assets/wardrobe.png", box: "assets/box.png",
+  lamp: "assets/lamp.png",
+  toy_ball: "assets/toy-ball.png", toy_kite: "assets/toy-kite.png",
+  toy_console: "assets/toy-console.png", toy_skate: "assets/toy-skate.png",
+  toy_teddy: "assets/toy-teddy.png", toy_rocket: "assets/toy-rocket.png",
+  toy_glove: "assets/toy-glove.png", toy_figure: "assets/toy-figure.png",
+  toy_watergun: "assets/toy-watergun.png", toy_yoyo: "assets/toy-yoyo.png",
+  toy_dino: "assets/toy-dino.png", toy_racecar: "assets/toy-racecar.png"
+};
+var IMG = {};
+(function(){
+  for(var k in ASSETS){ var im = new Image(); im.src = ASSETS[k]; IMG[k] = im; }
+})();
+function imgReady(name){
+  var im = IMG[name];
+  return !!(im && im.complete && im.naturalWidth > 0);
+}
+function artMode(){ return imgReady("pl_kitchen") && imgReady("kid") && imgReady("grumbles"); }
 
 /* ---------------------------------------------------------------------
    4. THE HOUSE — 32 x 20 tiles of 40px. One floor, drawn top-down.
@@ -1014,7 +1051,10 @@ function update(dt){
 }
 
 /* ---------------------------------------------------------------------
-   9. RENDERING — everything is drawn on the canvas, no image files.
+   9. RENDERING — illustrated storybook art: generated room plates and
+   sprites (assets/ folder) with dynamic lighting. Every illustrated
+   element falls back to the original canvas drawing if its image
+   has not loaded, so the game never breaks.
    --------------------------------------------------------------------- */
 function txt(s, x, y, size, color, align, weight){
   ctx.font = (weight || "800") + " " + size + "px 'Trebuchet MS','Segoe UI',Verdana,sans-serif";
@@ -1159,7 +1199,126 @@ function drawToy(id, x, y, s){
   ctx.restore();
 }
 
+/* ---------------- Toy icons: illustrated sprite, canvas fallback ---------------- */
+function drawToyIcon(id, x, y, s){
+  var name = "toy_" + id;
+  if(imgReady(name)){
+    var im = IMG[name];
+    var w = s, h = s * im.naturalHeight / im.naturalWidth;
+    if(h > s * 1.2){ h = s * 1.2; w = h * im.naturalWidth / im.naturalHeight; }
+    if(w > s * 1.35){ w = s * 1.35; h = w * im.naturalHeight / im.naturalWidth; }
+    ctx.drawImage(im, x - w / 2, y - h / 2, w, h);
+    return;
+  }
+  drawToy(id, x, y, s);
+}
+
 /* ---------------- The house ---------------- */
+
+/* ---------------- The house, illustrated (v2) ----------------
+   Room plates are painted floor illustrations blitted tile-slice by
+   tile-slice so the art always lands exactly on the collision grid.
+   Walls use the wallpaper/wainscot texture; furniture lives in the
+   sorted entity layer (drawEntities) so characters walk behind and
+   in front of it correctly. */
+var ROOM_RECT = {
+  kitchen:  { x: 40,  y: 40,  w: 360, h: 240, img: "pl_kitchen" },
+  dining:   { x: 440, y: 40,  w: 360, h: 240, img: "pl_dining" },
+  bedroom:  { x: 840, y: 40,  w: 400, h: 240, img: "pl_bedroom" },
+  living:   { x: 40,  y: 440, w: 520, h: 320, img: "pl_living" },
+  foyer:    { x: 600, y: 400, w: 240, h: 360, img: "pl_foyer" },
+  bathroom: { x: 880, y: 440, w: 200, h: 120, img: "pl_bathroom" },
+  landing:  { x: 1120, y: 440, w: 120, h: 120, img: "pl_landing" },
+  basement: { x: 880, y: 560, w: 360, h: 200, img: "pl_basement" }
+};
+function plateSlice(imgName, rect, tx, ty){
+  var im = IMG[imgName];
+  var sx = (tx * TILE - rect.x) / rect.w * im.naturalWidth;
+  var sy = (ty * TILE - rect.y) / rect.h * im.naturalHeight;
+  var sw = TILE / rect.w * im.naturalWidth;
+  var sh = TILE / rect.h * im.naturalHeight;
+  ctx.drawImage(im, sx, sy, sw, sh, tx * TILE, ty * TILE, TILE, TILE);
+}
+function texSlice(tx, ty){
+  var im = IMG.tex_wood, R = 320;
+  var sx = ((tx * TILE) % R) / R * im.naturalWidth;
+  var sy = ((ty * TILE) % R) / R * im.naturalHeight;
+  var sw = TILE / R * im.naturalWidth;
+  var sh = TILE / R * im.naturalHeight;
+  ctx.drawImage(im, sx, sy, sw, sh, tx * TILE, ty * TILE, TILE, TILE);
+}
+function drawWallTile(tx, ty){
+  var x = tx * TILE, y = ty * TILE;
+  if(imgReady("tex_wall")){
+    var im = IMG.tex_wall;
+    var sx = (tx * 131 + ty * 57) % Math.max(1, im.naturalWidth - 300);
+    ctx.drawImage(im, sx, 0, 300, im.naturalHeight, x, y, TILE, TILE);
+    ctx.fillStyle = "rgba(255,214,140,.10)";
+    ctx.fillRect(x, y, TILE, 3);
+  } else {
+    ctx.fillStyle = "#2c1b45"; ctx.fillRect(x, y, TILE, TILE);
+    ctx.fillStyle = "#3a2560"; ctx.fillRect(x, y, TILE, 7);
+  }
+  ctx.fillStyle = "rgba(0,0,0,.25)";
+  ctx.fillRect(x, y + TILE - 4, TILE, 4);
+  if(tileAt(tx, ty + 1) !== "#"){
+    var g = ctx.createLinearGradient(0, y + TILE, 0, y + TILE + 13);
+    g.addColorStop(0, "rgba(0,0,0,.40)"); g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y + TILE, TILE, 13);
+  }
+}
+function drawSqueak(tx, ty){
+  var x = tx * TILE, y = ty * TILE;
+  ctx.fillStyle = "rgba(255,220,150,.10)";
+  ctx.fillRect(x, y, TILE, TILE);
+  ctx.strokeStyle = "rgba(24,12,4,.55)"; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(x + 6, y + 30); ctx.lineTo(x + 20, y + 24); ctx.lineTo(x + 34, y + 29); ctx.stroke();
+}
+function drawHouseArt(){
+  ctx.fillStyle = "#14101e";
+  ctx.fillRect(0, 0, MW * TILE, MH * TILE);
+  var night = G.night, tx, ty, t;
+  for(ty = 0; ty < MH; ty++){
+    for(tx = 0; tx < MW; tx++){
+      t = tileAt(tx, ty);
+      if(t === "#") continue;
+      var room = roomAt(tx, ty);
+      var rect = ROOM_RECT[room];
+      if(rect && imgReady(rect.img)) plateSlice(rect.img, rect, tx, ty);
+      else if(imgReady("tex_wood")) texSlice(tx, ty);
+      else {
+        var pal = ROOM_FLOOR[room] || ROOM_FLOOR.living;
+        ctx.fillStyle = pal[(tx + ty) % 2];
+        ctx.fillRect(tx * TILE, ty * TILE, TILE, TILE);
+      }
+    }
+  }
+  if(imgReady("rug_runner")){
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,.45)"; ctx.shadowBlur = 7; ctx.shadowOffsetY = 2;
+    ctx.drawImage(IMG.rug_runner, 52, 334, 1176, 52);
+    ctx.restore();
+  }
+  for(ty = 0; ty < MH; ty++){
+    for(tx = 0; tx < MW; tx++){
+      t = tileAt(tx, ty);
+      if(t === ",") drawSqueak(tx, ty);
+      if(t === "D") drawDoor(tx, ty, night);
+      if(t === "E") drawExit(tx, ty);
+    }
+  }
+  for(ty = 0; ty < MH; ty++){
+    for(tx = 0; tx < MW; tx++){
+      if(tileAt(tx, ty) === "#") drawWallTile(tx, ty);
+    }
+  }
+}
+function drawHouse(){
+  if(imgReady("pl_kitchen") && imgReady("tex_wall")) drawHouseArt();
+  else drawHouseCanvas();
+}
+
 var ROOM_FLOOR = {
   kitchen: ["#77828d", "#6a757f"], dining: ["#6d4a2c", "#654628"],
   bedroom: ["#4b3668", "#443060"], hallway: ["#5d3f22", "#553a1f"],
@@ -1167,7 +1326,7 @@ var ROOM_FLOOR = {
   bathroom: ["#4d7a76", "#456f6b"], landing: ["#55565c", "#4d4e54"],
   basement: ["#404048", "#3a3a42"]
 };
-function drawHouse(){
+function drawHouseCanvas(){
   ctx.fillStyle = "#191024";
   ctx.fillRect(0, 0, MW * TILE, MH * TILE);
   var night = G.night;
@@ -1326,7 +1485,27 @@ function drawFurniture(t, tx, ty, room){
 }
 
 /* ---------------- Characters ---------------- */
+
 function drawKid(x, y){
+  var name = (player.sneaking && imgReady("kid_sneak")) ? "kid_sneak" : "kid";
+  if(!imgReady(name)){ drawKidCanvas(x, y); return; }
+  var im = IMG[name];
+  var bob = player.moving ? Math.abs(Math.sin(G.time * 11)) * 3 : Math.sin(G.time * 2.2) * 0.7;
+  var h = player.sneaking ? 56 : 64;
+  var w = h * im.naturalWidth / im.naturalHeight;
+  ctx.save();
+  if(player.hidden) ctx.globalAlpha = 0.35;
+  ctx.translate(x, y + 15 - bob);
+  if(Math.cos(player.facing) < -0.25) ctx.scale(-1, 1);
+  if(player.moving) ctx.rotate(Math.cos(player.facing) * 0.05);
+  ctx.fillStyle = "rgba(0,0,0,.30)";
+  ctx.beginPath(); ctx.ellipse(0, bob - 0.5, 11, 4, 0, 0, 7); ctx.fill();
+  ctx.drawImage(im, -w / 2, -h, w, h);
+  ctx.restore();
+  if(player.hidden) txt("HIDDEN", x, y - 30, 11, "#b6ffcf", "center");
+}
+
+function drawKidCanvas(x, y){
   ctx.save(); ctx.translate(x, y);
   if(player.hidden) ctx.globalAlpha = 0.35;
   if(player.sneaking) ctx.scale(1, 0.84);
@@ -1387,7 +1566,33 @@ function drawGrumbFigure(x, y, s, angry){
   }
   ctx.restore();
 }
+
 function drawGrumbles(){
+  var chasing = grumb.state === "chase";
+  var name = chasing ? "grumb_angry" : "grumbles";
+  if(!imgReady(name)){ drawGrumblesCanvas(); return; }
+  var im = IMG[name];
+  var moving = !!(grumb.path && grumb.pathIdx < grumb.path.length);
+  var stomp = moving ? Math.abs(Math.sin(G.time * 9.5)) * 3.4 : 0;
+  var h = 98 + (moving ? Math.sin(G.time * 19) * 1.6 : Math.sin(G.time * 1.8) * 1.1);
+  var w = h * im.naturalWidth / im.naturalHeight;
+  ctx.save();
+  ctx.translate(grumb.x, grumb.y + 18 - stomp);
+  if(Math.cos(grumb.facing) < -0.25) ctx.scale(-1, 1);
+  ctx.rotate(Math.sin(G.time * (moving ? 9.5 : 1.8)) * (moving ? 0.045 : 0.02));
+  ctx.fillStyle = "rgba(0,0,0,.34)";
+  ctx.beginPath(); ctx.ellipse(0, stomp - 1, 15, 5, 0, 0, 7); ctx.fill();
+  ctx.drawImage(im, -w / 2, -h, w, h);
+  ctx.restore();
+  if(grumb.bubble && G.time < grumb.bubbleUntil){
+    ctx.fillStyle = "#fff6e3";
+    rr(grumb.x - 13, grumb.y - 66, 26, 22, 6); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(grumb.x - 4, grumb.y - 44); ctx.lineTo(grumb.x + 4, grumb.y - 44); ctx.lineTo(grumb.x, grumb.y - 37); ctx.closePath(); ctx.fill();
+    txt(grumb.bubble, grumb.x, grumb.y - 54, 16, grumb.bubble === "!" ? "#e23b3b" : "#37474f", "center");
+  }
+}
+
+function drawGrumblesCanvas(){
   drawGrumbFigure(grumb.x, grumb.y, 1.12, grumb.state === "chase");
   if(grumb.bubble && G.time < grumb.bubbleUntil){
     ctx.fillStyle = "#fff6e3";
@@ -1396,7 +1601,36 @@ function drawGrumbles(){
     txt(grumb.bubble, grumb.x, grumb.y - 50, 16, grumb.bubble === "!" ? "#e23b3b" : "#37474f", "center");
   }
 }
+
 function drawCat(){
+  if(!cat.active) return;
+  var sleeping = cat.state === "sleep";
+  var name = sleeping ? "cat_sleep" : "cat";
+  if(!imgReady(name)){ drawCatCanvas(); return; }
+  var im = IMG[name];
+  var h = sleeping ? 32 : 34;
+  var w = h * im.naturalWidth / im.naturalHeight;
+  var moving = !sleeping && !!cat.path && cat.pathIdx < cat.path.length;
+  var bob = moving ? Math.abs(Math.sin(G.time * 10)) * 1.8 : 0;
+  ctx.save();
+  ctx.translate(cat.x, cat.y + 9 - bob);
+  ctx.scale(cat.facing, 1);
+  ctx.fillStyle = "rgba(0,0,0,.28)";
+  ctx.beginPath(); ctx.ellipse(0, bob, 10, 3.4, 0, 0, 7); ctx.fill();
+  ctx.drawImage(im, -w / 2, -h, w, h);
+  ctx.restore();
+  if(sleeping){
+    txt("Z", cat.x + 12, cat.y - 18 + Math.sin(G.time * 2) * 2, 12, "#bcd7ff", "center");
+    txt("z", cat.x + 19, cat.y - 27 + Math.sin(G.time * 2 + 1) * 2, 9, "#bcd7ff", "center");
+  }
+  if(G.time < cat.bubbleUntil){
+    ctx.fillStyle = "#fff6e3";
+    rr(cat.x - 30, cat.y - 44, 60, 20, 6); ctx.fill();
+    txt("MEOW!", cat.x, cat.y - 33, 12, "#e07f2e", "center");
+  }
+}
+
+function drawCatCanvas(){
   if(!cat.active) return;
   ctx.save(); ctx.translate(cat.x, cat.y);
   ctx.fillStyle = "rgba(0,0,0,.28)";
@@ -1426,7 +1660,7 @@ function drawCat(){
     txt("MEOW!", cat.x, cat.y - 33, 12, "#e07f2e", "center");
   }
 }
-function drawCone(){
+function drawConeCanvas(){
   var gx = grumb.x, gy = grumb.y;
   var chasing = grumb.state === "chase";
   ctx.save();
@@ -1461,8 +1695,199 @@ function drawItems(){
     ctx.beginPath(); ctx.arc(it.x, it.y + bobY, pulse + 7, 0, 7); ctx.fill();
     ctx.fillStyle = "rgba(255,213,79,.4)";
     ctx.beginPath(); ctx.arc(it.x, it.y + bobY, pulse, 0, 7); ctx.fill();
-    drawToy(it.toy.id, it.x, it.y + bobY, 32);
+    drawToyIcon(it.toy.id, it.x, it.y + bobY, 34);
   }
+}
+
+
+/* ---------------- Furniture + sorted entity layer (v2) ----------------
+   Furniture sprites are placed on the exact solid-tile regions from
+   the map, then drawn in one y-sorted pass with the cat, the kid and
+   Mr. Grumbles, so everybody walks behind tall pieces and in front
+   of low ones just like a dollhouse diorama. */
+var LAMPS = [ { tx: 2, ty: 11 }, { tx: 21, ty: 6 }, { tx: 20, ty: 18 } ];
+var FURN = null;
+function buildFurniture(){
+  FURN = [];
+  var used = {};
+  function key(tx, ty){ return tx + "," + ty; }
+  function add(img, x, y, w, h, tiles){ FURN.push({ img: img, x: x, y: y, w: w, h: h, bot: y + h, tiles: tiles || [] }); }
+  for(var ty = 0; ty < MH; ty++){
+    for(var tx = 0; tx < MW; tx++){
+      if(used[key(tx, ty)]) continue;
+      var t = tileAt(tx, ty);
+      var X = tx * TILE, Y = ty * TILE;
+      if(t === "M"){
+        var mt = [[tx, ty, "M"], [tx + 1, ty, "M"], [tx, ty + 1, "M"], [tx + 1, ty + 1, "M"]];
+        mt.forEach(function(p){ used[key(p[0], p[1])] = 1; });
+        add("bed", X - 8, Y - 16, 96, 100, mt);
+      } else if(t === "O" || t === "V" || t === "U" || t === "K" || t === "G"){
+        var L = 0, tiles = [];
+        while(tileAt(tx + L, ty) === t){ used[key(tx + L, ty)] = 1; tiles.push([tx + L, ty, t]); L++; }
+        if(t === "O"){ if(L >= 2) add("sofa", X - 5, Y - 20, L * TILE + 10, 62, tiles); else add("armchair", X - 4, Y - 12, 48, 52, tiles); }
+        if(t === "V") add("tv", X - 5, Y - 22, L * TILE + 10, 64, tiles);
+        if(t === "U") add("tub", X - 4, Y - 14, L * TILE + 8, 56, tiles);
+        if(t === "K") add("counter", X - 2, Y - 13, L * TILE + 4, 54, tiles);
+        if(t === "G") add("stairs", X + (L * TILE - 84) / 2, Y, 84, 80, tiles);
+      } else if(t === "T"){
+        var cells = [], stack = [[tx, ty]], seenT = {}, tt = [];
+        var minx = 99, miny = 99, maxx = -1, maxy = -1;
+        while(stack.length){
+          var c = stack.pop(), ck = key(c[0], c[1]);
+          if(seenT[ck] || tileAt(c[0], c[1]) !== "T") continue;
+          seenT[ck] = 1; cells.push(c);
+          stack.push([c[0] + 1, c[1]], [c[0] - 1, c[1]], [c[0], c[1] + 1], [c[0], c[1] - 1]);
+        }
+        cells.forEach(function(c){
+          used[key(c[0], c[1])] = 1; tt.push([c[0], c[1], "T"]);
+          minx = Math.min(minx, c[0]); maxx = Math.max(maxx, c[0]);
+          miny = Math.min(miny, c[1]); maxy = Math.max(maxy, c[1]);
+        });
+        add("table", minx * TILE - 5, miny * TILE - 8, (maxx - minx + 1) * TILE + 10, (maxy - miny + 1) * TILE + 14, tt);
+      } else if(t === "R"){
+        used[key(tx, ty)] = 1;
+        add("fridge", X - 4, Y - 21, 48, 62, [[tx, ty, "R"]]);
+      } else if(t === "X"){
+        used[key(tx, ty)] = 1;
+        add("crate", X - 2, Y - 7, 44, 47, [[tx, ty, "X"]]);
+      } else if(t === "H"){
+        used[key(tx, ty)] = 1;
+        var room = roomAt(tx, ty);
+        if(room === "bedroom" && ty === 3) add("box", X - 1, Y + 6, 42, 32, [[tx, ty, "H"]]);
+        else if(room === "basement" || room === "landing") add("box", X - 2, Y - 3, 44, 43, [[tx, ty, "H"]]);
+        else add("wardrobe", X - 3, Y - 17, 46, 58, [[tx, ty, "H"]]);
+      }
+    }
+  }
+  LAMPS.forEach(function(Lp){
+    FURN.push({ img: "lamp", x: Lp.tx * TILE + 9, y: Lp.ty * TILE - 14, w: 22, h: 54, bot: (Lp.ty + 1) * TILE, tiles: [] });
+  });
+}
+function drawFurnItem(e){
+  if(imgReady(e.img)){
+    if(e.img !== "stairs"){
+      ctx.fillStyle = "rgba(0,0,0,.30)";
+      ctx.beginPath(); ctx.ellipse(e.x + e.w / 2, e.bot - 2, e.w * 0.42, 6.5, 0, 0, 7); ctx.fill();
+    }
+    ctx.drawImage(IMG[e.img], e.x, e.y, e.w, e.h);
+    return;
+  }
+  for(var i = 0; i < e.tiles.length; i++){
+    var tl = e.tiles[i];
+    if(tl[2] === "H") drawHideSpot(tl[0], tl[1], roomAt(tl[0], tl[1]));
+    else drawFurniture(tl[2], tl[0], tl[1], roomAt(tl[0], tl[1]));
+  }
+}
+function drawEntities(){
+  if(!FURN) buildFurniture();
+  var ents = FURN.slice();
+  if(cat.active) ents.push({ bot: cat.y + 10, draw: function(){ drawCat(); } });
+  ents.push({ bot: player.y + 15, draw: function(){ drawKid(player.x, player.y); } });
+  ents.push({ bot: grumb.y + 18, draw: function(){ drawGrumbles(); } });
+  ents.sort(function(a, b){ return a.bot - b.bot; });
+  for(var i = 0; i < ents.length; i++){
+    if(ents[i].img) drawFurnItem(ents[i]);
+    else ents[i].draw();
+  }
+}
+
+/* ---------------- Dynamic lighting (v2) ----------------
+   The house sits in evening dim. A darkness sheet is punched with
+   soft light: the flashlight cone (the vision cone, doing double
+   duty), pools from lamps and the TV, a halo that keeps the kid
+   readable, and a glint on every unclaimed toy. */
+var lightCanvas = document.createElement("canvas");
+lightCanvas.width = MW * TILE; lightCanvas.height = MH * TILE;
+var lctx = lightCanvas.getContext("2d");
+var LIGHT_SPOTS = [
+  { x: 180, y: 466, r: 88, a: 0.40, flicker: true },
+  { x: 100, y: 452, r: 80, a: 0.50 },
+  { x: 860, y: 262, r: 80, a: 0.50 },
+  { x: 820, y: 742, r: 76, a: 0.48 },
+  { x: 200, y: 150, r: 135, a: 0.34 },
+  { x: 980, y: 500, r: 74, a: 0.30 },
+  { x: 1062, y: 148, r: 132, a: 0.20 },
+  { x: 928, y: 516, r: 92, a: 0.16 }
+];
+function conePoints(){
+  var pts = [{ x: grumb.x, y: grumb.y }];
+  var rays = 26;
+  for(var i = 0; i <= rays; i++){
+    var a = grumb.facing - CONE_HALF + (2 * CONE_HALF) * (i / rays);
+    var d = 0;
+    while(d < CONE_RANGE){
+      d += 7;
+      var px = grumb.x + Math.cos(a) * d, py = grumb.y + Math.sin(a) * d;
+      if(blocksSight(Math.floor(px / TILE), Math.floor(py / TILE))) break;
+    }
+    pts.push({ x: grumb.x + Math.cos(a) * d, y: grumb.y + Math.sin(a) * d });
+  }
+  return pts;
+}
+function tracePath(c, pts){
+  c.beginPath();
+  c.moveTo(pts[0].x, pts[0].y);
+  for(var i = 1; i < pts.length; i++) c.lineTo(pts[i].x, pts[i].y);
+  c.closePath();
+}
+function punchLight(x, y, r, a){
+  var g = lctx.createRadialGradient(x, y, 4, x, y, r);
+  g.addColorStop(0, "rgba(0,0,0," + a + ")");
+  g.addColorStop(1, "rgba(0,0,0,0)");
+  lctx.fillStyle = g;
+  lctx.beginPath(); lctx.arc(x, y, r, 0, 7); lctx.fill();
+}
+function drawLighting(){
+  var W = MW * TILE, H = MH * TILE;
+  lctx.setTransform(1, 0, 0, 1, 0, 0);
+  lctx.globalCompositeOperation = "source-over";
+  lctx.clearRect(0, 0, W, H);
+  lctx.fillStyle = "rgba(9,6,26,.55)";
+  lctx.fillRect(0, 0, W, H);
+  lctx.globalCompositeOperation = "destination-out";
+  var pts = conePoints();
+  var cg = lctx.createRadialGradient(grumb.x, grumb.y, 8, grumb.x, grumb.y, CONE_RANGE);
+  cg.addColorStop(0, "rgba(0,0,0,.97)");
+  cg.addColorStop(0.55, "rgba(0,0,0,.72)");
+  cg.addColorStop(1, "rgba(0,0,0,0)");
+  lctx.fillStyle = cg;
+  tracePath(lctx, pts);
+  lctx.fill();
+  punchLight(grumb.x, grumb.y, 56, 0.55);
+  punchLight(player.x, player.y, 96, 0.62);
+  if(cat.active) punchLight(cat.x, cat.y, 42, 0.30);
+  for(var i = 0; i < LIGHT_SPOTS.length; i++){
+    var s = LIGHT_SPOTS[i];
+    var fl = s.flicker ? (1 + Math.sin(G.time * 11) * 0.05 + Math.sin(G.time * 23.7) * 0.03) : 1;
+    punchLight(s.x, s.y, s.r * fl, s.a);
+  }
+  for(var j = 0; j < G.items.length; j++){
+    if(!G.items[j].got) punchLight(G.items[j].x, G.items[j].y, 42, 0.34);
+  }
+  if(G.items.length && G.collected >= G.items.length) punchLight(700, 788, 95, 0.5);
+  ctx.drawImage(lightCanvas, 0, 0);
+  /* warm tint: the beam and the lamps glow amber (red when he's mad) */
+  var chasing = grumb.state === "chase";
+  var tg = ctx.createRadialGradient(grumb.x, grumb.y, 10, grumb.x, grumb.y, CONE_RANGE);
+  if(chasing){ tg.addColorStop(0, "rgba(255,70,50,.20)"); tg.addColorStop(1, "rgba(255,70,50,.02)"); }
+  else { tg.addColorStop(0, "rgba(255,203,92,.17)"); tg.addColorStop(1, "rgba(255,203,92,.02)"); }
+  ctx.fillStyle = tg;
+  tracePath(ctx, pts);
+  ctx.fill();
+  for(var k = 0; k < LIGHT_SPOTS.length; k++){
+    var s2 = LIGHT_SPOTS[k];
+    var wg = ctx.createRadialGradient(s2.x, s2.y, 2, s2.x, s2.y, s2.r * 0.55);
+    wg.addColorStop(0, "rgba(255,176,66,.13)");
+    wg.addColorStop(1, "rgba(255,176,66,0)");
+    ctx.fillStyle = wg;
+    ctx.beginPath(); ctx.arc(s2.x, s2.y, s2.r * 0.55, 0, 7); ctx.fill();
+  }
+  /* vignette */
+  var vg = ctx.createRadialGradient(W / 2, H / 2, H * 0.42, W / 2, H / 2, H * 0.86);
+  vg.addColorStop(0, "rgba(4,2,10,0)");
+  vg.addColorStop(1, "rgba(4,2,10,.30)");
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, W, H);
 }
 
 /* ---------------- HUD ---------------- */
@@ -1482,7 +1907,7 @@ function drawHUD(){
     var it = G.items[i];
     ctx.save();
     if(!it.got) ctx.globalAlpha = 0.3;
-    drawToy(it.toy.id, ix + 13, HUD_H / 2, 25);
+    drawToyIcon(it.toy.id, ix + 13, HUD_H / 2, 26);
     ctx.restore();
     ix += 30;
   }
@@ -1556,11 +1981,30 @@ function drawTouchControls(){
 }
 
 /* ---------------- Screens ---------------- */
+function drawTitleArt(){
+  if(imgReady("title")){
+    var im = IMG.title;
+    var s = Math.max(CW / im.naturalWidth, CH / im.naturalHeight);
+    var w = im.naturalWidth * s, h = im.naturalHeight * s;
+    ctx.drawImage(im, (CW - w) / 2, (CH - h) / 2, w, h);
+  } else {
+    var bg = ctx.createLinearGradient(0, 0, 0, CH);
+    bg.addColorStop(0, "#2a1440"); bg.addColorStop(1, "#12081f");
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, CW, CH);
+  }
+  var top = ctx.createLinearGradient(0, 0, 0, 310);
+  top.addColorStop(0, "rgba(8,3,16,.50)"); top.addColorStop(1, "rgba(8,3,16,0)");
+  ctx.fillStyle = top; ctx.fillRect(0, 0, CW, 310);
+}
 function drawTitle(){
-  ctx.fillStyle = "rgba(12,5,24,.45)";
-  ctx.fillRect(0, 0, CW, CH);
-  drawGrumbFigure(196, 356, 3.1, false);
-  drawKidFigureStill(1084, 356, 3.1);
+  var grd = ctx.createLinearGradient(0, CH - 360, 0, CH);
+  grd.addColorStop(0, "rgba(10,4,18,0)");
+  grd.addColorStop(1, "rgba(10,4,18,.55)");
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, CH - 360, CW, 360);
+  ctx.fillStyle = "rgba(12,5,22,.38)";
+  rr(CW / 2 - 282, 304, 564, 452, 24); ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,181,46,.35)"; ctx.stroke();
   ctx.save();
   ctx.shadowColor = "rgba(0,0,0,.7)"; ctx.shadowBlur = 0; ctx.shadowOffsetY = 6;
   txt("MR. GRUMBLES", CW / 2, 168, 92, "#ffb52e", "center", "900");
@@ -1653,7 +2097,7 @@ function drawIntro(){
   txt("TOYS TO RECLAIM: " + G.items.length, p.x + p.w / 2, p.y + 232, 19, "#cdbcf0", "center");
   var totalW = G.items.length * 46;
   for(var i = 0; i < G.items.length; i++)
-    drawToy(G.items[i].toy.id, p.x + p.w / 2 - totalW / 2 + 23 + i * 46, p.y + 282, 38);
+    drawToyIcon(G.items[i].toy.id, p.x + p.w / 2 - totalW / 2 + 23 + i * 46, p.y + 282, 40);
   txt("Grab them all, then slip out the front door.", p.x + p.w / 2, p.y + 336, 17, "#cdbcf0", "center", "700");
   btn(p.x + p.w / 2 - 150, p.y + p.h - 92, 300, 58, "START SNEAKING", actStart,
       { bg: "#ffb52e", bg2: "#e8940f", fg: "#2a1440", border: "#ffe1a1", size: 23 });
@@ -1672,7 +2116,10 @@ function drawCaught(){
   ctx.fillRect(0, 0, CW, CH);
   var p = panel(640, 420);
   txt("BUSTED!", p.x + p.w / 2, p.y + 64, 56, "#ff5347", "center", "900");
-  drawGrumbFigure(p.x + p.w / 2, p.y + 148, 2.2, true);
+  if(imgReady("grumb_angry")){
+    var ga = IMG.grumb_angry, gh2 = 112, gw2 = gh2 * ga.naturalWidth / ga.naturalHeight;
+    ctx.drawImage(ga, p.x + p.w / 2 - gw2 / 2, p.y + 88, gw2, gh2);
+  } else drawGrumbFigure(p.x + p.w / 2, p.y + 148, 2.2, true);
   var used = wrapText(G.caughtLine, p.x + p.w / 2, p.y + 216, 540, 21, "#fff6e3", 29);
   txt("You lasted " + fmtTime(G.nightTime) + "  •  Toys grabbed: " + G.collected + "/" + G.items.length,
       p.x + p.w / 2, p.y + 226 + used * 29, 18, "#cdbcf0", "center", "700");
@@ -1685,7 +2132,10 @@ function drawWin(){
   ctx.fillRect(0, 0, CW, CH);
   var p = panel(640, 452);
   txt("CLEAN GETAWAY!", p.x + p.w / 2, p.y + 60, 46, "#7dd069", "center", "900");
-  drawKidFigureStill(p.x + p.w / 2, p.y + 138, 2.2);
+  if(imgReady("kid")){
+    var ki = IMG.kid, kh = 96, kw = kh * ki.naturalWidth / ki.naturalHeight;
+    ctx.drawImage(ki, p.x + p.w / 2 - kw / 2, p.y + 92, kw, kh);
+  } else drawKidFigureStill(p.x + p.w / 2, p.y + 138, 2.2);
   var line = WIN_LINES[G.night % WIN_LINES.length];
   var used = wrapText(line, p.x + p.w / 2, p.y + 198, 540, 20, "#fff6e3", 28);
   var best = progress.bestTimes[String(G.night)];
@@ -1725,21 +2175,26 @@ function draw(){
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = "#12081f";
   ctx.fillRect(0, 0, CW, CH);
+  if(G.screen === "title"){ drawTitleArt(); drawTitle(); return; }
   ctx.save();
   if(G.shake > 0) ctx.translate((Math.random() - 0.5) * G.shake, (Math.random() - 0.5) * G.shake);
   ctx.translate(0, HUD_H);
   drawHouse();
-  if(G.screen !== "title" && G.screen !== "howto"){
+  if(G.screen !== "howto"){
     drawItems();
-    drawCone();
-    drawCat();
-    drawKid(player.x, player.y);
-    drawGrumbles();
+    if(artMode()){
+      drawEntities();
+      drawLighting();
+    } else {
+      drawConeCanvas();
+      drawCat();
+      drawKid(player.x, player.y);
+      drawGrumbles();
+    }
   }
   ctx.restore();
   if(G.screen === "play"){ drawHUD(); drawToast(); if(touchUsed) drawTouchControls(); }
   if(G.screen === "pause"){ drawHUD(); drawPause(); }
-  else if(G.screen === "title") drawTitle();
   else if(G.screen === "howto") drawHowto();
   else if(G.screen === "intro") drawIntro();
   else if(G.screen === "caught") drawCaught();
@@ -1764,7 +2219,8 @@ window.__MG = {
   actStart: actStart, actPlay: actPlay,
   unlock: MrGrumblesUnlock,
   nightConfig: nightConfig,
-  version: "1.0.0"
+  IMG: IMG, imgReady: imgReady, artMode: artMode,
+  version: "2.0.0"
 };
 </script>
 </body>
