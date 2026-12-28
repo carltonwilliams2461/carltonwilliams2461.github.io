@@ -1,0 +1,1771 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>Mr. Grumbles — Take Back Your Toys!</title>
+<style>
+  :root{
+    --ink:#fff6e3;
+    --gold:#ffb52e;
+    --plum:#2a1440;
+    --plum2:#3d1e5c;
+    --red:#ff5347;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;}
+  body{
+    margin:0;
+    font-family:"Trebuchet MS","Segoe UI",Verdana,system-ui,sans-serif;
+    background:
+      radial-gradient(1100px 480px at 50% -10%, #472a6b 0%, transparent 60%),
+      linear-gradient(180deg,#1c0f30 0%, #12081f 100%);
+    color:var(--ink);
+    display:flex; align-items:center; justify-content:center;
+    min-height:100dvh;
+    padding:calc(6px + env(safe-area-inset-top,0px)) 6px calc(6px + env(safe-area-inset-bottom,0px));
+    user-select:none; -webkit-user-select:none;
+    overflow:hidden;
+    touch-action:none;
+  }
+  #wrap{width:100%; max-width:1180px; display:flex; flex-direction:column; align-items:center; gap:6px;}
+  canvas{
+    width:100%; height:auto; display:block;
+    border-radius:14px;
+    border:3px solid #573d22;
+    box-shadow:0 10px 34px rgba(0,0,0,.55), inset 0 0 0 2px rgba(0,0,0,.35);
+    background:#17101f;
+    touch-action:none;
+  }
+  #tip{font-size:12px; color:#cdbcf0; text-align:center; opacity:.85; line-height:1.35;}
+  @media (max-height:500px){ #tip{display:none;} }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1280" height="856"></canvas>
+  <div id="tip">Move: WASD / arrows, tap-and-hold, or the joystick &nbsp;•&nbsp; SHIFT = run (loud!) &nbsp;•&nbsp; C = sneak &nbsp;•&nbsp; Hide in wardrobes, under the bed, in boxes &nbsp;•&nbsp; P or ESC = pause</div>
+</div>
+<script>
+"use strict";
+/* =====================================================================
+   MR. GRUMBLES — Take Back Your Toys!
+   An original top-down stealth game. Every line of code, every sprite
+   and every sound in this file was written for this game. The genre —
+   sneak past a grumpy neighbor — belongs to everybody; nothing here is
+   copied from any other game.
+
+   Structure:
+     1. Full-unlock entitlement (localStorage flag, store-hook ready)
+     2. Progress + settings storage
+     3. Synthesized sound engine (WebAudio, zero audio files)
+     4. The house (tile map, doors, hide spots, squeaky boards)
+     5. Night generator (endless scaling nights)
+     6. Mr. Grumbles' brain (patrol / investigate / chase / search)
+     7. Biscuit the cat (a furry alarm system, Night 4+)
+     8. Input — keyboard, mouse click-to-move, touch joystick
+     9. Rendering — canvas-drawn house, characters, screens
+    10. Main loop + debug handle for automated play-testing
+   ===================================================================== */
+
+/* ---------------------------------------------------------------------
+   1. FULL UNLOCK — free: Nights 1–3. One-time unlock ($4.99) opens
+   every later night, forever. The entitlement is cached in
+   localStorage under our own key; in the packaged app the store
+   billing layer calls grantUnlock() after a verified purchase.
+   On the open web (no store attached) purchase() grants the flag
+   after a short "receipt" pause, exactly like a demo kiosk.
+   --------------------------------------------------------------------- */
+var MrGrumblesUnlock = (function(){
+  var PRODUCT_ID = "com.mrgrumbles.game.full_unlock";
+  var KEY = "mrgrumbles.full_unlock.v1";
+  function isUnlocked(){
+    try{
+      var raw = window.localStorage.getItem(KEY);
+      if(!raw) return false;
+      var d = JSON.parse(raw);
+      return !!d && d.productId === PRODUCT_ID && d.unlocked === true;
+    }catch(e){ return false; }
+  }
+  function grantUnlock(){
+    try{
+      window.localStorage.setItem(KEY, JSON.stringify({
+        productId: PRODUCT_ID, unlocked: true,
+        unlockedAt: new Date().toISOString()
+      }));
+    }catch(e){}
+    window.dispatchEvent(new window.Event("mrgrumbles-unlocked"));
+  }
+  function revokeUnlock(){ try{ window.localStorage.removeItem(KEY); }catch(e){} }
+  function purchase(){
+    if(isUnlocked()) return Promise.resolve(true);
+    return new Promise(function(resolve){
+      window.setTimeout(function(){ grantUnlock(); resolve(true); }, 650);
+    });
+  }
+  return { isUnlocked:isUnlocked, grantUnlock:grantUnlock,
+           revokeUnlock:revokeUnlock, purchase:purchase,
+           productId:PRODUCT_ID, price:"$4.99" };
+})();
+
+/* ---------------- 2. Progress + settings storage ---------------- */
+var Store = {
+  get:function(key, fallback){
+    try{
+      var raw = window.localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    }catch(e){ return fallback; }
+  },
+  set:function(key, value){
+    try{ window.localStorage.setItem(key, JSON.stringify(value)); }catch(e){}
+  }
+};
+var progress = Store.get("mrgrumbles.progress.v1", { highest:1, wins:0, caught:0, bestTimes:{} });
+var settings = Store.get("mrgrumbles.settings.v1", { muted:false });
+function saveProgress(){ Store.set("mrgrumbles.progress.v1", progress); }
+function saveSettings(){ Store.set("mrgrumbles.settings.v1", settings); }
+
+/* ---------------- 3. Synthesized sound engine ---------------- */
+var AC = null, masterGain = null;
+function audio(){
+  if(!AC){
+    try{
+      AC = new (window.AudioContext || window.webkitAudioContext)();
+      masterGain = AC.createGain();
+      masterGain.gain.value = settings.muted ? 0 : 0.5;
+      masterGain.connect(AC.destination);
+    }catch(e){}
+  }
+  if(AC && AC.state === "suspended"){ AC.resume(); }
+  return AC;
+}
+function setMuted(m){
+  settings.muted = m; saveSettings();
+  if(masterGain && AC) masterGain.gain.setTargetAtTime(m ? 0 : 0.5, AC.currentTime, 0.02);
+}
+function tone(freq, dur, type, vol, slideTo, delay){
+  if(!audio() || settings.muted) return;
+  var t0 = AC.currentTime + (delay || 0);
+  var o = AC.createOscillator(), g = AC.createGain();
+  o.type = type || "sine";
+  o.frequency.setValueAtTime(freq, t0);
+  if(slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(vol || 0.2, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(masterGain);
+  o.start(t0); o.stop(t0 + dur + 0.05);
+}
+function noiseBurst(dur, vol, freq, delay){
+  if(!audio() || settings.muted) return;
+  var t0 = AC.currentTime + (delay || 0);
+  var len = Math.max(1, (dur * AC.sampleRate) | 0);
+  var buf = AC.createBuffer(1, len, AC.sampleRate);
+  var ch = buf.getChannelData(0);
+  for(var i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  var src = AC.createBufferSource(); src.buffer = buf;
+  var f = AC.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = freq || 900; f.Q.value = 0.9;
+  var g = AC.createGain(); g.gain.value = vol || 0.15;
+  src.connect(f); f.connect(g); g.connect(masterGain);
+  src.start(t0);
+}
+var Snd = {
+  tap:      function(){ noiseBurst(0.05, 0.05, 500 + Math.random() * 200); },
+  squeak:   function(){ tone(1150, 0.16, "sine", 0.16, 480); tone(1500, 0.1, "sine", 0.07, 700, 0.03); },
+  pickup:   function(){ tone(660, 0.09, "triangle", 0.22); tone(880, 0.09, "triangle", 0.22, null, 0.07); tone(1320, 0.14, "triangle", 0.2, null, 0.14); },
+  door:     function(){ tone(140, 0.22, "sawtooth", 0.05, 90); noiseBurst(0.12, 0.05, 300); },
+  grumble:  function(){ tone(82, 0.3, "sawtooth", 0.1, 64); tone(96, 0.22, "sawtooth", 0.08, 70, 0.16); },
+  huh:      function(){ tone(300, 0.12, "square", 0.1, 430); },
+  alarm:    function(){ tone(520, 0.14, "square", 0.16, 760); tone(520, 0.14, "square", 0.16, 760, 0.17); },
+  caught:   function(){ tone(392, 0.16, "square", 0.2); tone(330, 0.16, "square", 0.2, null, 0.15); tone(262, 0.34, "square", 0.22, 196, 0.3); noiseBurst(0.3, 0.1, 700, 0.28); },
+  win:      function(){ var n=[523,659,784,1047,784,1047]; for(var i=0;i<n.length;i++) tone(n[i], 0.16, "triangle", 0.22, null, i*0.11); },
+  meow:     function(){ tone(620, 0.34, "sine", 0.2, 340); tone(700, 0.2, "sine", 0.12, 420, 0.05); },
+  thump:    function(){ tone(70, 0.12, "sine", 0.3, 45); },
+  click:    function(){ tone(900, 0.05, "square", 0.08); },
+  unlockJ:  function(){ var n=[440,554,659,880]; for(var i=0;i<n.length;i++) tone(n[i], 0.14, "triangle", 0.2, null, i*0.09); }
+};
+
+/* ---------------------------------------------------------------------
+   4. THE HOUSE — 32 x 20 tiles of 40px. One floor, drawn top-down.
+   Legend:
+     # wall            . floor           , squeaky floorboard
+     D door            E front door (your way out)
+     H hide spot (wardrobe / under the bed / cardboard boxes)
+     K counter/dresser R fridge          U bathtub
+     T table           O sofa/armchair   V TV stand
+     M bed             X crates/shelves  G basement stairs
+   --------------------------------------------------------------------- */
+var TILE = 40, MW = 32, MH = 20;
+var HUD_H = 56;                       /* canvas HUD strip above the house */
+var MAP = [
+"################################",
+"#HKKKKKKKR#........X#.HH...MM..#",
+"#H........#.........#......MM..#",
+"#...TT....#...TTT...#......HH..#",
+"#.........#...TTT...#..........#",
+"#.........#.........#..........#",
+"#.........#.........#.........K#",
+"#####D#########D#########D######",
+"#.......,...........,........HH#",
+"#............,.................#",
+"######D#########...#####D###D###",
+"#..VVV........#.....X#UU...#..X#",
+"#.........O...#......#.....#...#",
+"#...T.........#......#....K#..X#",
+"#.....,.......#......#######D###",
+"#..OOO........#......#GGG......#",
+"#.............#......#....,....#",
+"#HH...........#......#...X....H#",
+"#...........XX#......#.....KK.H#",
+"#################EE#############"
+];
+function tileAt(tx, ty){
+  if(tx < 0 || ty < 0 || tx >= MW || ty >= MH) return "#";
+  return MAP[ty].charAt(tx);
+}
+/* Doors that stay locked until a given night. Key: "tx,ty". */
+var DOOR_LOCKS = { "25,7":2, "24,10":2, "28,10":3 };
+var SOLID_TILES = { "#":1, "K":1, "R":1, "U":1, "T":1, "O":1, "V":1, "M":1, "X":1, "G":1 };
+/* Tall things block Mr. Grumbles' line of sight. Low furniture doesn't. */
+var SIGHT_BLOCKERS = { "#":1, "M":1, "R":1, "X":1 };
+
+function doorLocked(tx, ty, night){
+  var until = DOOR_LOCKS[tx + "," + ty];
+  return until !== undefined && night < until;
+}
+function isSolid(tx, ty, night){
+  var t = tileAt(tx, ty);
+  if(t === "D") return doorLocked(tx, ty, night);
+  return !!SOLID_TILES[t];
+}
+function blocksSight(tx, ty){
+  return !!SIGHT_BLOCKERS[tileAt(tx, ty)];
+}
+function tileCenter(tx, ty){ return { x: tx * TILE + TILE / 2, y: ty * TILE + TILE / 2 }; }
+
+/* Which room a tile belongs to — drives floor colors, item spots, patrols. */
+function roomAt(tx, ty){
+  if(ty <= 6){
+    if(tx <= 9) return "kitchen";
+    if(tx <= 19) return "dining";
+    return "bedroom";
+  }
+  if(ty <= 9) return "hallway";
+  if(tx <= 13) return "living";
+  if(tx <= 20) return "foyer";
+  if(ty <= 13) return (tx <= 26 ? "bathroom" : "landing");
+  return "basement";
+}
+var ROOM_MIN_NIGHT = { kitchen:1, dining:1, living:1, hallway:1, foyer:1,
+                       bedroom:2, bathroom:2, landing:3, basement:3 };
+function roomOpen(room, night){ return night >= (ROOM_MIN_NIGHT[room] || 1); }
+
+/* Breadth-first pathfinding over walkable tiles (4-direction). */
+function findPath(sx, sy, gx, gy, night){
+  var start = (sy * MW + sx), goal = (gy * MW + gx);
+  if(start === goal) return [{ x: gx, y: gy }];
+  if(isSolid(gx, gy, night)) return null;
+  var prev = new Int32Array(MW * MH).fill(-1);
+  var seen = new Uint8Array(MW * MH);
+  var queue = [start]; seen[start] = 1;
+  var head = 0;
+  while(head < queue.length){
+    var cur = queue[head++];
+    if(cur === goal) break;
+    var cx = cur % MW, cy = (cur / MW) | 0;
+    var dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+    for(var i = 0; i < 4; i++){
+      var nx = cx + dirs[i][0], ny = cy + dirs[i][1];
+      if(nx < 0 || ny < 0 || nx >= MW || ny >= MH) continue;
+      var ni = ny * MW + nx;
+      if(seen[ni] || isSolid(nx, ny, night)) continue;
+      seen[ni] = 1; prev[ni] = cur; queue.push(ni);
+    }
+  }
+  if(!seen[goal]) return null;
+  var path = [], c = goal;
+  while(c !== -1){ path.push({ x: c % MW, y: (c / MW) | 0 }); c = prev[c]; }
+  path.reverse();
+  return path;
+}
+function losClear(x0, y0, x1, y1){
+  var dx = x1 - x0, dy = y1 - y0;
+  var dist = Math.hypot(dx, dy);
+  var steps = Math.max(1, Math.ceil(dist / 7));
+  for(var i = 1; i < steps; i++){
+    var t = i / steps;
+    var px = x0 + dx * t, py = y0 + dy * t;
+    if(blocksSight(Math.floor(px / TILE), Math.floor(py / TILE))) return false;
+  }
+  return true;
+}
+
+/* ---------------- Confiscated toy catalogue ----------------
+   Every icon is drawn fresh on the canvas — no image files. */
+var TOYS = [
+  { id:"ball",     name:"Soccer Ball",   spot:["living","hallway","foyer"] },
+  { id:"kite",     name:"Kite",          spot:["living","dining","hallway"] },
+  { id:"console",  name:"Game Console",  spot:["living","bedroom","basement"] },
+  { id:"skate",    name:"Skateboard",    spot:["foyer","hallway","living"] },
+  { id:"teddy",    name:"Teddy Bear",    spot:["bedroom","living","bathroom"] },
+  { id:"rocket",   name:"Toy Rocket",    spot:["bedroom","basement","dining"] },
+  { id:"glove",    name:"Baseball Glove",spot:["kitchen","foyer","landing"] },
+  { id:"figure",   name:"Action Figure", spot:["dining","bedroom","living"] },
+  { id:"watergun", name:"Water Blaster", spot:["bathroom","kitchen","basement"] },
+  { id:"yoyo",     name:"Yo-Yo",         spot:["hallway","kitchen","dining"] },
+  { id:"dino",     name:"Toy Dinosaur",  spot:["basement","bedroom","living"] },
+  { id:"racecar",  name:"Race Car",      spot:["landing","basement","hallway"] }
+];
+/* Floor tiles where toys can be stashed, by room. */
+var TOY_SPOTS = {
+  living:  [[2,16],[11,12],[8,17],[12,16]],
+  kitchen: [[2,6],[8,6],[8,3]],
+  dining:  [[12,2],[18,5],[11,5]],
+  hallway: [[2,9],[18,9]],
+  foyer:   [[19,17],[15,12]],
+  bedroom: [[22,5],[29,5],[24,2]],
+  bathroom:[[25,12],[22,13]],
+  landing: [[29,12],[28,11]],
+  basement:[[23,17],[29,16],[24,18]]
+};
+/* Mr. Grumbles' patrol route, by room. */
+var PATROL_SPOTS = {
+  living:  [[7,16],[11,13]],
+  kitchen: [[5,5]],
+  dining:  [[15,5]],
+  hallway: [[10,9],[24,8]],
+  foyer:   [[18,12]],
+  bedroom: [[24,4]],
+  bathroom:[[24,12]],
+  basement:[[26,17]]
+};
+var HIDE_SPOTS = [];
+(function(){
+  for(var y = 0; y < MH; y++) for(var x = 0; x < MW; x++)
+    if(tileAt(x, y) === "H") HIDE_SPOTS.push({ x: x, y: y });
+})();
+
+/* ---------------- 5. Night generator ----------------
+   Nights never end. Every night: more toys to reclaim, a faster and
+   warier Mr. Grumbles, and the house opens up room by room. */
+function nightConfig(n){
+  return {
+    night: n,
+    toyCount: Math.min(3 + (n - 1), 10),
+    patrolSpeed: 60 + Math.min(34, (n - 1) * 4),
+    chaseSpeed: 126 + Math.min(24, (n - 1) * 4),
+    suspicionScale: 1 + Math.min(0.7, (n - 1) * 0.07),
+    lookTime: Math.max(0.7, 1.7 - (n - 1) * 0.1),
+    hasCat: n >= 4,
+    smartCheck: n >= 6,
+    free: n <= 3
+  };
+}
+var NIGHT_LINES = [
+  "He took your soccer ball. It's in there somewhere.",
+  "The bedroom's unlocked tonight. He naps in there. Creepy.",
+  "The basement's open. That's where he keeps the GOOD stuff.",
+  "He got a cat. The cat has NO chill.",
+  "He's been practicing his grumbling. He's faster now.",
+  "He hid a squeaky board by the door. Watch your step.",
+  "The whole street's toys are in that house. Keep going.",
+  "He bought a second lock. He did NOT buy a second heart.",
+  "Legend says nobody's beaten Night 10. Legends are dumb.",
+  "He's basically a final boss now. You've got this."
+];
+function nightLine(n){
+  if(n <= NIGHT_LINES.length) return NIGHT_LINES[n - 1];
+  var extras = [
+    "Night " + n + ". He respects you now. He's still gonna catch you.",
+    "He wrote your name on the confiscation shelf. Rude.",
+    "The cat unionized. There is no cat. There's just MORE cat energy.",
+    "Somewhere in that house is every toy on the street. Go get 'em."
+  ];
+  return extras[n % extras.length];
+}
+var CAUGHT_LINES = [
+  "\"GRUMBLE GRUMBLE! And STAY outta my yard!\"",
+  "\"Caught ya, ya little toy rustler!\"",
+  "\"My house! My rules! My confiscated toys!\"",
+  "\"I counted those toys TWICE, kid!\"",
+  "\"The cat saw NOTHING. I saw EVERYTHING.\"",
+  "\"Next time knock! ...Don't actually knock.\""
+];
+var WIN_LINES = [
+  "Every toy back where it belongs. Justice is served.",
+  "He'll never know what hit him. (It was you. Quietly.)",
+  "The neighborhood toys are FREE once more!",
+  "You: 1. Mr. Grumbles: 0. Same time tomorrow night?"
+];
+
+/* ---------------------------------------------------------------------
+   6/7. GAME STATE, MR. GRUMBLES' BRAIN, AND BISCUIT THE CAT
+   --------------------------------------------------------------------- */
+var canvas = document.getElementById("game");
+var ctx = canvas.getContext("2d");
+var CW = 1280, CH = 856;
+
+var G = {
+  screen: "title",
+  night: 1,
+  selectedNight: Math.min(progress.highest || 1, 99),
+  cfg: nightConfig(1),
+  time: 0, nightTime: 0,
+  items: [], collected: 0, spotted: 0,
+  buttons: [],
+  toast: null, toastUntil: 0,
+  pendingNight: 1,
+  caughtLine: "", shake: 0,
+  hintStage: 0,
+  over: false
+};
+
+function toast(text, secs){
+  G.toast = text;
+  G.toastUntil = G.time + (secs || 2.6);
+}
+
+var player = {
+  x: 0, y: 0, r: 13, facing: -Math.PI / 2,
+  path: null, pathIdx: 0,
+  stepTimer: 0, squeakCd: 0,
+  hidden: false, sneaking: false, running: false, moving: false
+};
+var grumb = {
+  x: 0, y: 0, r: 16, facing: Math.PI / 2,
+  state: "patrol",            /* patrol | investigate | chase | search */
+  path: null, pathIdx: 0,
+  wpIdx: 0, wpList: [],
+  suspicion: 0,
+  lastSeen: null, loseTimer: 0, stateTimer: 0, repathTimer: 0,
+  scanPhase: Math.random() * 6,
+  grumbleTimer: 4, bubble: "", bubbleUntil: 0
+};
+var cat = {
+  active: false, x: 0, y: 0, r: 9,
+  state: "wander", timer: 2, path: null, pathIdx: 0,
+  meowCd: 0, bubbleUntil: 0, facing: 1
+};
+
+function entityTile(e){ return { tx: Math.floor(e.x / TILE), ty: Math.floor(e.y / TILE) }; }
+function setDest(e, tx, ty, night){
+  var t = entityTile(e);
+  var p = findPath(t.tx, t.ty, tx, ty, night);
+  e.path = p; e.pathIdx = 0;
+  return !!p;
+}
+function followPath(e, speed, dt){
+  if(!e.path || e.pathIdx >= e.path.length) return true;
+  var wp = tileCenter(e.path[e.pathIdx].x, e.path[e.pathIdx].y);
+  var dx = wp.x - e.x, dy = wp.y - e.y;
+  var d = Math.hypot(dx, dy);
+  if(d < 4){ e.pathIdx++; return e.pathIdx >= e.path.length; }
+  moveEntity(e, dx / d, dy / d, speed, dt);
+  e.facing = turnToward(e.facing, Math.atan2(dy, dx), dt * 10);
+  return false;
+}
+function moveEntity(e, dx, dy, speed, dt){
+  var night = G.cfg.night;
+  var nx = e.x + dx * speed * dt;
+  if(!circleHitsWall(nx, e.y, e.r, night)) e.x = nx;
+  var ny = e.y + dy * speed * dt;
+  if(!circleHitsWall(e.x, ny, e.r, night)) e.y = ny;
+}
+function circleHitsWall(x, y, r, night){
+  var pts = [[x - r, y - r], [x + r, y - r], [x - r, y + r], [x + r, y + r],
+             [x, y - r], [x, y + r], [x - r, y], [x + r, y]];
+  for(var i = 0; i < pts.length; i++){
+    if(isSolid(Math.floor(pts[i][0] / TILE), Math.floor(pts[i][1] / TILE), night)) return true;
+  }
+  return false;
+}
+function turnToward(cur, target, maxStep){
+  var d = target - cur;
+  while(d > Math.PI) d -= Math.PI * 2;
+  while(d < -Math.PI) d += Math.PI * 2;
+  if(Math.abs(d) <= maxStep) return target;
+  return cur + Math.sign(d) * maxStep;
+}
+function angleDiff(a, b){
+  var d = a - b;
+  while(d > Math.PI) d -= Math.PI * 2;
+  while(d < -Math.PI) d += Math.PI * 2;
+  return Math.abs(d);
+}
+function shuffle(arr){
+  var a = arr.slice();
+  for(var i = a.length - 1; i > 0; i--){
+    var j = (Math.random() * (i + 1)) | 0;
+    var t = a[i]; a[i] = a[j]; a[j] = t;
+  }
+  return a;
+}
+
+/* ---------------- Starting a night ---------------- */
+function startNight(n){
+  var cfg = nightConfig(n);
+  G.night = n; G.cfg = cfg;
+  G.nightTime = 0; G.collected = 0; G.spotted = 0; G.over = false; G.hintStage = 0;
+
+  /* Player slips in through the front door. */
+  var ps = tileCenter(17, 17);
+  player.x = ps.x; player.y = ps.y; player.path = null;
+  player.facing = -Math.PI / 2; player.hidden = false;
+
+  /* Scatter this night's toys through the open rooms. */
+  var spots = [];
+  for(var room in TOY_SPOTS){
+    if(!roomOpen(room, n)) continue;
+    TOY_SPOTS[room].forEach(function(s){ spots.push({ tx: s[0], ty: s[1], room: room }); });
+  }
+  spots = shuffle(spots);
+  var usedToys = {};
+  G.items = [];
+  for(var i = 0; i < cfg.toyCount && i < spots.length; i++){
+    var spot = spots[i];
+    var choices = TOYS.filter(function(t){ return !usedToys[t.id] && t.spot.indexOf(spot.room) >= 0; });
+    if(!choices.length) choices = TOYS.filter(function(t){ return !usedToys[t.id]; });
+    if(!choices.length) choices = TOYS;
+    var toy = choices[(Math.random() * choices.length) | 0];
+    usedToys[toy.id] = 1;
+    var c = tileCenter(spot.tx, spot.ty);
+    G.items.push({ toy: toy, x: c.x, y: c.y, got: false, bob: Math.random() * 6 });
+  }
+
+  /* Mr. Grumbles starts in the living room, mid-grumble. */
+  var gs = tileCenter(7, 12);
+  grumb.x = gs.x; grumb.y = gs.y; grumb.facing = Math.PI / 2;
+  grumb.state = "patrol"; grumb.suspicion = 0; grumb.path = null;
+  grumb.lastSeen = null; grumb.loseTimer = 0; grumb.grumbleTimer = 3;
+  grumb.bubble = ""; G.shake = 0;
+  grumb.wpList = [];
+  for(var r2 in PATROL_SPOTS){
+    if(!roomOpen(r2, n)) continue;
+    PATROL_SPOTS[r2].forEach(function(s){ grumb.wpList.push({ tx: s[0], ty: s[1] }); });
+  }
+  grumb.wpList = shuffle(grumb.wpList);
+  grumb.wpIdx = 0;
+  if(grumb.wpList.length){
+    var w0 = grumb.wpList[0];
+    setDest(grumb, w0.tx, w0.ty, n);
+  }
+
+  /* Biscuit the cat clocks in from Night 4. */
+  cat.active = cfg.hasCat;
+  if(cat.active){
+    var cs = tileCenter(15, 3);
+    cat.x = cs.x; cat.y = cs.y; cat.state = "wander"; cat.timer = 1.5;
+    cat.path = null; cat.meowCd = 0;
+  }
+  G.screen = "intro";
+}
+
+/* ---------------- Noise: the stealth game's second sense ---------------- */
+function emitNoise(x, y, radius){
+  if(G.screen !== "play" || G.over) return;
+  var d = Math.hypot(grumb.x - x, grumb.y - y);
+  if(d > radius) return;
+  if(grumb.state === "chase") return;
+  grumb.lastSeen = { x: x, y: y };
+  if(grumb.state !== "investigate"){
+    grumb.state = "investigate";
+    grumb.stateTimer = 0;
+    Snd.huh();
+    grumb.bubble = "?"; grumb.bubbleUntil = G.time + 1;
+  }
+  var t = { tx: Math.floor(x / TILE), ty: Math.floor(y / TILE) };
+  setDest(grumb, t.tx, t.ty, G.night);
+}
+
+/* ---------------- Can he see the kid right now? ---------------- */
+var CONE_RANGE = 232, CONE_HALF = 0.62;
+function seenStrength(){
+  if(player.hidden){
+    var dh = Math.hypot(grumb.x - player.x, grumb.y - player.y);
+    return dh < 30 ? 0.9 : 0;         /* hiding fails only point-blank */
+  }
+  var dx = player.x - grumb.x, dy = player.y - grumb.y;
+  var dist = Math.hypot(dx, dy);
+  if(dist < 30 && !player.sneaking) return 0.9;   /* heard you breathing */
+  if(dist > CONE_RANGE) return 0;
+  var ang = Math.atan2(dy, dx);
+  if(angleDiff(ang, grumb.facing) > CONE_HALF) return 0;
+  if(!losClear(grumb.x, grumb.y, player.x, player.y)) return 0;
+  var closeness = 1.55 - (dist / CONE_RANGE);
+  var rate = closeness;
+  if(player.running) rate *= 1.5;
+  if(player.sneaking) rate *= 0.6;
+  return Math.max(0.12, rate);
+}
+
+/* ---------------- Mr. Grumbles' brain ---------------- */
+function updateGrumbles(dt){
+  var cfg = G.cfg;
+  var seen = seenStrength();
+  var chasing = grumb.state === "chase";
+
+  if(seen > 0){
+    grumb.lastSeen = { x: player.x, y: player.y };
+    grumb.loseTimer = 0;
+    if(!chasing){
+      grumb.suspicion += seen * 62 * cfg.suspicionScale * dt;
+      if(grumb.suspicion >= 100){
+        grumb.suspicion = 100;
+        grumb.state = "chase";
+        grumb.path = null;
+        G.spotted++;
+        G.shake = Math.max(G.shake, 5);
+        Snd.alarm();
+        grumb.bubble = "!"; grumb.bubbleUntil = G.time + 1.2;
+        if(G.night === 1) toast("HE SPOTTED YOU — RUN! Hide in a wardrobe!", 2.4);
+      } else if(grumb.suspicion > 45 && grumb.state === "patrol"){
+        grumb.state = "investigate";
+        Snd.huh();
+        grumb.bubble = "?"; grumb.bubbleUntil = G.time + 1;
+        var t = entityTile(player);
+        setDest(grumb, t.tx, t.ty, G.night);
+      }
+    }
+  } else {
+    if(chasing){
+      grumb.loseTimer += dt;
+      if(grumb.loseTimer > 4.2){
+        grumb.state = "search";
+        grumb.stateTimer = 0;
+        grumb.path = null;
+        grumb.suspicion = 55;
+        if(grumb.lastSeen){
+          var lt = { tx: Math.floor(grumb.lastSeen.x / TILE), ty: Math.floor(grumb.lastSeen.y / TILE) };
+          setDest(grumb, lt.tx, lt.ty, G.night);
+        }
+      }
+    } else {
+      grumb.suspicion = Math.max(0, grumb.suspicion - 24 * dt);
+    }
+  }
+
+  /* Random muttering, because of course. */
+  grumb.grumbleTimer -= dt;
+  if(grumb.grumbleTimer <= 0){
+    grumb.grumbleTimer = 5 + Math.random() * 6;
+    if(!chasing && Math.hypot(grumb.x - player.x, grumb.y - player.y) < 300) Snd.grumble();
+  }
+
+  var speed = cfg.patrolSpeed;
+  if(grumb.state === "chase"){
+    speed = cfg.chaseSpeed;
+    grumb.repathTimer -= dt;
+    if(grumb.repathTimer <= 0){
+      grumb.repathTimer = 0.35;
+      var pt = entityTile(player);
+      setDest(grumb, pt.tx, pt.ty, G.night);
+    }
+    if(!grumb.path){ /* already on the player's tile — just charge */
+      var dx = player.x - grumb.x, dy = player.y - grumb.y, d = Math.hypot(dx, dy);
+      if(d > 2) moveEntity(grumb, dx / d, dy / d, speed, dt);
+      grumb.facing = turnToward(grumb.facing, Math.atan2(dy, dx), dt * 8);
+    } else {
+      followPath(grumb, speed, dt);
+    }
+    if(Math.hypot(grumb.x - player.x, grumb.y - player.y) < 30) return onCaught();
+    return;
+  }
+
+  if(grumb.state === "patrol"){
+    if(!grumb.path || grumb.pathIdx >= grumb.path.length){
+      grumb.stateTimer += dt;
+      /* Stand and scan the room like he owns the place. (He does.) */
+      grumb.facing += Math.sin(G.time * 1.4 + grumb.scanPhase) * dt * 0.9;
+      if(grumb.stateTimer >= cfg.lookTime){
+        grumb.stateTimer = 0;
+        grumb.wpIdx = (grumb.wpIdx + 1) % grumb.wpList.length;
+        var w = grumb.wpList[grumb.wpIdx];
+        setDest(grumb, w.tx, w.ty, G.night);
+      }
+    } else {
+      followPath(grumb, speed, dt);
+    }
+    return;
+  }
+
+  if(grumb.state === "investigate"){
+    if(!grumb.path || grumb.pathIdx >= grumb.path.length){
+      grumb.stateTimer += dt;
+      grumb.facing += Math.sin(G.time * 2 + grumb.scanPhase) * dt * 1.3;
+      if(grumb.stateTimer >= cfg.lookTime * 1.15){
+        grumb.state = "patrol"; grumb.stateTimer = 0; grumb.path = null;
+        var w2 = grumb.wpList[grumb.wpIdx];
+        if(w2) setDest(grumb, w2.tx, w2.ty, G.night);
+      }
+    } else {
+      followPath(grumb, speed * 1.25, dt);
+    }
+    return;
+  }
+
+  if(grumb.state === "search"){
+    if(!grumb.path || grumb.pathIdx >= grumb.path.length){
+      grumb.stateTimer += dt;
+      if(grumb.stateTimer < 1.1){
+        grumb.facing += Math.sin(G.time * 2.4) * dt * 1.6;
+      } else if(cfg.smartCheck && grumb.stateTimer < 1.3 && !grumb.checkedHide){
+        grumb.checkedHide = true;
+        var best = null, bd = 1e9;
+        HIDE_SPOTS.forEach(function(h){
+          if(!roomOpen(roomAt(h.x, h.y), G.night)) return;
+          var c = tileCenter(h.x, h.y);
+          var dd = Math.hypot(c.x - grumb.x, c.y - grumb.y);
+          if(dd < bd){ bd = dd; best = h; }
+        });
+        if(best && bd < 320){ setDest(grumb, best.x, best.y, G.night); grumb.stateTimer = 0.4; return; }
+        grumb.stateTimer = 2;
+      } else if(grumb.stateTimer >= 2){
+        grumb.state = "patrol"; grumb.stateTimer = 0; grumb.checkedHide = false;
+        grumb.suspicion = Math.min(grumb.suspicion, 25);
+        var w3 = grumb.wpList[grumb.wpIdx];
+        if(w3) setDest(grumb, w3.tx, w3.ty, G.night);
+      }
+    } else {
+      followPath(grumb, speed * 1.3, dt);
+    }
+    return;
+  }
+}
+
+/* ---------------- Biscuit the cat ---------------- */
+function updateCat(dt){
+  if(!cat.active || G.screen !== "play") return;
+  cat.meowCd = Math.max(0, cat.meowCd - dt);
+  cat.timer -= dt;
+
+  var dP = Math.hypot(cat.x - player.x, cat.y - player.y);
+  if(cat.state !== "sleep" && dP < 62 && !player.sneaking && cat.meowCd <= 0){
+    Snd.meow();
+    cat.bubbleUntil = G.time + 1.2;
+    cat.meowCd = 6;
+    emitNoise(cat.x, cat.y, 320);
+    cat.state = "flee"; cat.timer = 1.1;
+    var away = Math.atan2(cat.y - player.y, cat.x - player.x);
+    var tx = Math.floor((cat.x + Math.cos(away) * 130) / TILE);
+    var ty = Math.floor((cat.y + Math.sin(away) * 130) / TILE);
+    tx = Math.max(1, Math.min(MW - 2, tx)); ty = Math.max(1, Math.min(MH - 2, ty));
+    if(!isSolid(tx, ty, G.night)) setDest(cat, tx, ty, G.night);
+    return;
+  }
+
+  if(cat.state === "flee"){
+    if(followPath(cat, 120, dt) || cat.timer <= 0){ cat.state = "wander"; cat.timer = 1; cat.path = null; }
+    return;
+  }
+  if(cat.state === "sleep"){
+    if(cat.timer <= 0){ cat.state = "wander"; cat.timer = 1; }
+    return;
+  }
+  /* wander */
+  if(!cat.path || cat.pathIdx >= cat.path.length){
+    if(cat.timer <= 0){
+      if(Math.random() < 0.3){ cat.state = "sleep"; cat.timer = 3.5 + Math.random() * 3.5; return; }
+      var ct = entityTile(cat);
+      for(var tries = 0; tries < 8; tries++){
+        var nx = ct.tx + ((Math.random() * 11) | 0) - 5;
+        var ny = ct.ty + ((Math.random() * 11) | 0) - 5;
+        if(nx < 1 || ny < 1 || nx >= MW - 1 || ny >= MH - 1) continue;
+        if(isSolid(nx, ny, G.night)) continue;
+        if(!roomOpen(roomAt(nx, ny), G.night)) continue;
+        if(setDest(cat, nx, ny, G.night)) break;
+      }
+      cat.timer = 1.5 + Math.random() * 2;
+    }
+  } else {
+    var oldX = cat.x;
+    followPath(cat, 40, dt);
+    cat.facing = cat.x >= oldX ? 1 : -1;
+  }
+}
+
+/* ---------------- End-of-night events ---------------- */
+function onCaught(){
+  if(G.over) return;
+  G.over = true;
+  progress.caught++; saveProgress();
+  G.caughtLine = CAUGHT_LINES[(Math.random() * CAUGHT_LINES.length) | 0];
+  Snd.caught();
+  G.shake = 10;
+  window.setTimeout(function(){ G.screen = "caught"; }, 420);
+}
+function onWin(){
+  if(G.over) return;
+  G.over = true;
+  progress.wins++;
+  var key = String(G.night);
+  if(!progress.bestTimes[key] || G.nightTime < progress.bestTimes[key]) progress.bestTimes[key] = Math.floor(G.nightTime);
+  progress.highest = Math.max(progress.highest, G.night + 1);
+  G.selectedNight = G.night + 1;
+  saveProgress();
+  Snd.win();
+  G.screen = "win";
+}
+
+/* ---------------------------------------------------------------------
+   8. INPUT — keyboard, mouse click-to-move, touch joystick
+   --------------------------------------------------------------------- */
+var keysDown = {};
+var joyVec = { x: 0, y: 0 };
+var joyPointer = null, joyBase = { x: 112, y: CH - 116 };
+var touchUsed = false, touchRun = false, touchSneak = false;
+var mouseDown = false, mouseMap = { x: 0, y: 0 }, mouseRepath = 0;
+var exitHintCd = 0;
+
+function sneakHeld(){ return !!(keysDown["KeyC"] || keysDown["ControlLeft"] || keysDown["ControlRight"] || touchSneak); }
+function runHeld(){ return !!(keysDown["ShiftLeft"] || keysDown["ShiftRight"] || touchRun); }
+
+window.addEventListener("keydown", function(e){
+  if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Space"].indexOf(e.code) >= 0) e.preventDefault();
+  keysDown[e.code] = true;
+  audio();
+  if(G.screen === "play" && (e.code === "KeyP" || e.code === "Escape")){ G.screen = "pause"; Snd.click(); }
+  else if(G.screen === "pause" && (e.code === "KeyP" || e.code === "Escape")){ G.screen = "play"; Snd.click(); }
+  else if(G.screen === "title" && e.code === "Enter"){ actPlay(); }
+  else if(G.screen === "intro" && (e.code === "Enter" || e.code === "Space")){ G.screen = "play"; Snd.door(); }
+});
+window.addEventListener("keyup", function(e){ keysDown[e.code] = false; });
+window.addEventListener("blur", function(){ keysDown = {}; mouseDown = false; joyPointer = null; joyVec = { x: 0, y: 0 }; });
+
+function canvasPos(e){
+  var r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * CW / r.width, y: (e.clientY - r.top) * CH / r.height };
+}
+var RUN_BTN = { x: CW - 92, y: CH - 92, r: 46 };
+var SNEAK_BTN = { x: CW - 208, y: CH - 72, r: 38 };
+
+canvas.addEventListener("pointerdown", function(e){
+  e.preventDefault();
+  audio();
+  var p = canvasPos(e);
+  if(e.pointerType === "touch") touchUsed = true;
+  /* Buttons win over everything else. */
+  for(var i = 0; i < G.buttons.length; i++){
+    var b = G.buttons[i];
+    if(p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h){ b.action(); return; }
+  }
+  if(G.screen !== "play") return;
+  if(touchUsed){
+    var dR = Math.hypot(p.x - RUN_BTN.x, p.y - RUN_BTN.y);
+    var dS = Math.hypot(p.x - SNEAK_BTN.x, p.y - SNEAK_BTN.y);
+    if(dR < RUN_BTN.r + 8){ touchRun = !touchRun; Snd.click(); return; }
+    if(dS < SNEAK_BTN.r + 8){ touchSneak = !touchSneak; Snd.click(); return; }
+    if(p.x < CW * 0.45 && p.y > CH - 300){
+      joyPointer = e.pointerId; joyBase = { x: p.x, y: p.y }; joyVec = { x: 0, y: 0 };
+      return;
+    }
+  }
+  /* Click / hold to move. Set the destination immediately so a
+     quick tap still sends the kid walking. */
+  mouseDown = true;
+  mouseMap = { x: p.x, y: p.y - HUD_H };
+  mouseRepath = 0;
+  var tx = Math.max(0, Math.min(MW - 1, Math.floor(mouseMap.x / TILE)));
+  var ty = Math.max(0, Math.min(MH - 1, Math.floor(mouseMap.y / TILE)));
+  if(!isSolid(tx, ty, G.night)) setDest(player, tx, ty, G.night);
+});
+canvas.addEventListener("pointermove", function(e){
+  var p = canvasPos(e);
+  if(joyPointer === e.pointerId){
+    var dx = p.x - joyBase.x, dy = p.y - joyBase.y;
+    var d = Math.hypot(dx, dy), max = 52;
+    if(d > max){ dx *= max / d; dy *= max / d; }
+    joyVec = { x: dx / max, y: dy / max };
+    return;
+  }
+  if(mouseDown) mouseMap = { x: p.x, y: p.y - HUD_H };
+});
+function endPointer(e){
+  if(joyPointer === e.pointerId){ joyPointer = null; joyVec = { x: 0, y: 0 }; }
+  mouseDown = false;
+}
+canvas.addEventListener("pointerup", endPointer);
+canvas.addEventListener("pointercancel", endPointer);
+
+/* ---------------- Screen-flow actions ---------------- */
+function tryStartNight(n){
+  if(n >= 4 && !MrGrumblesUnlock.isUnlocked()){
+    G.pendingNight = n;
+    G.screen = "paywall";
+    Snd.click();
+    return;
+  }
+  startNight(n);
+}
+function actPlay(){ tryStartNight(G.selectedNight); }
+function actStart(){ G.screen = "play"; Snd.door(); toast(G.night === 1 ? "Find your toys. Don't get caught." : "Night " + G.night + " — go quiet, go quick.", 2.6); }
+function actTitle(){ G.screen = "title"; Snd.click(); }
+function actRetry(){ startNight(G.night); G.screen = "intro"; }
+function actNext(){ tryStartNight(G.night + 1); }
+function actHowto(){ G.screen = "howto"; Snd.click(); }
+function actMute(){ setMuted(!settings.muted); Snd.click(); }
+function actUnlock(){
+  Snd.click();
+  MrGrumblesUnlock.purchase().then(function(){
+    Snd.unlockJ();
+    if(G.screen === "paywall"){ startNight(G.pendingNight); }
+  });
+}
+window.addEventListener("mrgrumbles-unlocked", function(){ /* title screen re-renders itself */ });
+
+/* ---------------- Player update ---------------- */
+function updatePlayer(dt){
+  exitHintCd = Math.max(0, exitHintCd - dt);
+  player.sneaking = sneakHeld();
+  var kv = { x: 0, y: 0 };
+  if(keysDown["KeyA"] || keysDown["ArrowLeft"]) kv.x -= 1;
+  if(keysDown["KeyD"] || keysDown["ArrowRight"]) kv.x += 1;
+  if(keysDown["KeyW"] || keysDown["ArrowUp"]) kv.y -= 1;
+  if(keysDown["KeyS"] || keysDown["ArrowDown"]) kv.y += 1;
+  var usingJoy = Math.hypot(joyVec.x, joyVec.y) > 0.18;
+  player.running = runHeld() && !player.sneaking;
+
+  var speed = player.sneaking ? 58 : (player.running ? 158 : 108);
+  player.moving = false;
+
+  if(kv.x || kv.y){
+    player.path = null;
+    var d = Math.hypot(kv.x, kv.y);
+    moveEntity(player, kv.x / d, kv.y / d, speed, dt);
+    player.facing = Math.atan2(kv.y, kv.x);
+    player.moving = true;
+  } else if(usingJoy){
+    player.path = null;
+    moveEntity(player, joyVec.x, joyVec.y, speed * Math.min(1, Math.hypot(joyVec.x, joyVec.y) + 0.25), dt);
+    player.facing = Math.atan2(joyVec.y, joyVec.x);
+    player.moving = true;
+  } else if(mouseDown){
+    mouseRepath -= dt;
+    if(mouseRepath <= 0){
+      mouseRepath = 0.12;
+      var tx = Math.max(0, Math.min(MW - 1, Math.floor(mouseMap.x / TILE)));
+      var ty = Math.max(0, Math.min(MH - 1, Math.floor(mouseMap.y / TILE)));
+      if(!isSolid(tx, ty, G.night)) setDest(player, tx, ty, G.night);
+    }
+    if(player.path && followPath(player, speed, dt)) player.path = null;
+    player.moving = !!player.path;
+  } else if(player.path){
+    if(followPath(player, speed, dt)) player.path = null;
+    player.moving = true;
+  }
+
+  var pt = entityTile(player);
+  player.hidden = tileAt(pt.tx, pt.ty) === "H";
+  player.squeakCd = Math.max(0, player.squeakCd - dt);
+
+  if(player.moving){
+    player.stepTimer -= dt;
+    var tile = tileAt(pt.tx, pt.ty);
+    if(tile === "," && player.squeakCd <= 0){
+      player.squeakCd = 0.6;
+      Snd.squeak();
+      emitNoise(player.x, player.y, player.running ? 300 : 205);
+      if(G.night === 1) toast("SQUEAK! That floorboard just ratted you out!", 2);
+    }
+    if(player.stepTimer <= 0){
+      player.stepTimer = player.running ? 0.27 : (player.sneaking ? 0.55 : 0.4);
+      Snd.tap();
+      if(player.running) emitNoise(player.x, player.y, 165);
+    }
+  }
+
+  /* Toy pickup */
+  for(var i = 0; i < G.items.length; i++){
+    var it = G.items[i];
+    if(it.got) continue;
+    if(Math.hypot(it.x - player.x, it.y - player.y) < 28){
+      it.got = true; G.collected++;
+      Snd.pickup();
+      if(G.collected >= G.items.length) toast("That's everything — GET OUT the front door!", 2.8);
+      else toast("Got the " + it.toy.name + "!  " + G.collected + "/" + G.items.length, 1.6);
+    }
+  }
+
+  /* The front door */
+  if(tileAt(pt.tx, pt.ty) === "E"){
+    if(G.collected >= G.items.length){ onWin(); }
+    else if(exitHintCd <= 0){
+      exitHintCd = 2.5;
+      toast("Not yet — " + (G.items.length - G.collected) + " of your toys are still in there!", 2.2);
+    }
+  }
+}
+
+/* ---------------- Main update ---------------- */
+function update(dt){
+  G.time += dt;
+  G.shake = Math.max(0, G.shake - dt * 14);
+  if(G.screen === "play" && !G.over){
+    G.nightTime += dt;
+    updatePlayer(dt);
+    updateGrumbles(dt);
+    updateCat(dt);
+    if(G.night === 1){
+      if(G.hintStage === 0 && G.nightTime > 5){ G.hintStage = 1; toast("Yellow light = his eyes. Stay out of it!", 3); }
+      if(G.hintStage === 1 && G.nightTime > 14){ G.hintStage = 2; toast("Wardrobes, the bed, boxes — stand in one to HIDE.", 3); }
+    }
+  }
+}
+
+/* ---------------------------------------------------------------------
+   9. RENDERING — everything is drawn on the canvas, no image files.
+   --------------------------------------------------------------------- */
+function txt(s, x, y, size, color, align, weight){
+  ctx.font = (weight || "800") + " " + size + "px 'Trebuchet MS','Segoe UI',Verdana,sans-serif";
+  ctx.fillStyle = color;
+  ctx.textAlign = align || "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(s, x, y);
+}
+function rr(x, y, w, h, r){
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+function btn(x, y, w, h, label, action, style){
+  style = style || {};
+  var bg = style.bg || "#3d1e5c", fg = style.fg || "#fff6e3", border = style.border || "#ffb52e";
+  ctx.fillStyle = "rgba(0,0,0,.35)";
+  rr(x + 3, y + 4, w, h, 12); ctx.fill();
+  var grad = ctx.createLinearGradient(0, y, 0, y + h);
+  grad.addColorStop(0, bg); grad.addColorStop(1, style.bg2 || "#2a1440");
+  ctx.fillStyle = grad;
+  rr(x, y, w, h, 12); ctx.fill();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = border; ctx.stroke();
+  txt(label, x + w / 2, y + h / 2 + 1, style.size || 21, fg, "center");
+  G.buttons.push({ x: x, y: y, w: w, h: h, action: action });
+}
+function panel(w, h){
+  var x = (CW - w) / 2, y = (CH - h) / 2;
+  ctx.fillStyle = "rgba(10,4,20,.62)";
+  ctx.fillRect(0, 0, CW, CH);
+  ctx.fillStyle = "rgba(0,0,0,.4)";
+  rr(x + 6, y + 8, w, h, 20); ctx.fill();
+  var grad = ctx.createLinearGradient(0, y, 0, y + h);
+  grad.addColorStop(0, "#3d1e5c"); grad.addColorStop(1, "#241038");
+  ctx.fillStyle = grad;
+  rr(x, y, w, h, 20); ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = "#ffb52e"; ctx.stroke();
+  return { x: x, y: y, w: w, h: h };
+}
+function wrapText(s, x, y, maxW, size, color, lineH){
+  ctx.font = "700 " + size + "px 'Trebuchet MS','Segoe UI',Verdana,sans-serif";
+  var words = s.split(" "), lines = [], line = "";
+  for(var i = 0; i < words.length; i++){
+    var test = line ? line + " " + words[i] : words[i];
+    if(ctx.measureText(test).width > maxW && line){ lines.push(line); line = words[i]; }
+    else line = test;
+  }
+  if(line) lines.push(line);
+  for(var j = 0; j < lines.length; j++) txt(lines[j], x, y + j * lineH, size, color, "center", "700");
+  return lines.length;
+}
+
+/* ---------------- Toy icons (drawn fresh, ~34px box) ---------------- */
+function drawToy(id, x, y, s){
+  ctx.save(); ctx.translate(x, y); ctx.scale(s / 40, s / 40);
+  ctx.lineWidth = 2.4; ctx.strokeStyle = "rgba(20,10,0,.55)";
+  switch(id){
+    case "ball":
+      ctx.fillStyle = "#f5f5f5"; ctx.beginPath(); ctx.arc(0, 0, 13, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#22242a";
+      ctx.beginPath(); ctx.arc(0, 0, 4.6, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.arc(-9, -7, 3.4, 0, 7); ctx.arc(9, -7, 3.4, 0, 7); ctx.arc(0, 11, 3.4, 0, 7); ctx.fill();
+      break;
+    case "kite":
+      ctx.fillStyle = "#ff5347"; ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(11, 0); ctx.lineTo(0, 14); ctx.lineTo(-11, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ffd23e"; ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(11, 0); ctx.lineTo(0, 0); ctx.lineTo(-11, 0); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = "#cfd8dc"; ctx.beginPath(); ctx.moveTo(0, 14); ctx.quadraticCurveTo(6, 20, 12, 17); ctx.stroke();
+      break;
+    case "console":
+      ctx.fillStyle = "#37404d"; rr(-14, -8, 28, 16, 6); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#8be0ff"; rr(-9, -5, 12, 10, 2); ctx.fill();
+      ctx.fillStyle = "#ff5347"; ctx.beginPath(); ctx.arc(8, -2, 2.4, 0, 7); ctx.fill();
+      ctx.fillStyle = "#ffd23e"; ctx.beginPath(); ctx.arc(8, 3.6, 2.4, 0, 7); ctx.fill();
+      break;
+    case "skate":
+      ctx.fillStyle = "#2e9e5b"; rr(-14, -3, 28, 6, 3); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ffd23e"; rr(-14, -3, 28, 2.6, 2); ctx.fill();
+      ctx.fillStyle = "#eceff1"; ctx.beginPath(); ctx.arc(-8, 6, 3.4, 0, 7); ctx.arc(8, 6, 3.4, 0, 7); ctx.fill(); ctx.stroke();
+      break;
+    case "teddy":
+      ctx.fillStyle = "#a9743a";
+      ctx.beginPath(); ctx.arc(-8, -10, 4.6, 0, 7); ctx.arc(8, -10, 4.6, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, -6, 9, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(0, 6, 9.5, 8, 0, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#e8c39e"; ctx.beginPath(); ctx.ellipse(0, -4, 4.4, 3.4, 0, 0, 7); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(0, 7, 5, 4.4, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = "#222"; ctx.beginPath(); ctx.arc(-3.4, -7.4, 1.3, 0, 7); ctx.arc(3.4, -7.4, 1.3, 0, 7); ctx.fill();
+      break;
+    case "rocket":
+      ctx.fillStyle = "#eceff1"; ctx.beginPath(); ctx.ellipse(0, -2, 6.4, 12, 0, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ff5347"; ctx.beginPath(); ctx.moveTo(-6, 4); ctx.lineTo(-11, 13); ctx.lineTo(-3, 11); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(6, 4); ctx.lineTo(11, 13); ctx.lineTo(3, 11); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#42a5f5"; ctx.beginPath(); ctx.arc(0, -4, 3.4, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ffb52e"; ctx.beginPath(); ctx.moveTo(-3, 11); ctx.lineTo(0, 17); ctx.lineTo(3, 11); ctx.closePath(); ctx.fill();
+      break;
+    case "glove":
+      ctx.fillStyle = "#8a5a2b"; ctx.beginPath(); ctx.ellipse(0, 2, 11, 10, 0, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(6, -7, 5.4, 6.4, 0.5, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = "#e8c39e"; ctx.beginPath(); ctx.moveTo(-6, -2); ctx.lineTo(2, 4); ctx.moveTo(-6, 3); ctx.lineTo(2, 8); ctx.stroke();
+      ctx.fillStyle = "#f5f5f5"; ctx.beginPath(); ctx.arc(-2, -1, 4.4, 0, 7); ctx.fill(); ctx.stroke();
+      break;
+    case "figure":
+      ctx.fillStyle = "#31559e"; rr(-5, -4, 10, 12, 3); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#f2c184"; ctx.beginPath(); ctx.arc(0, -9, 5.4, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ff5347"; rr(-5, -13, 10, 3.4, 1.6); ctx.fill();
+      ctx.strokeStyle = "#31559e"; ctx.lineWidth = 3.4;
+      ctx.beginPath(); ctx.moveTo(-5, -1); ctx.lineTo(-11, 4); ctx.moveTo(5, -1); ctx.lineTo(11, -6); ctx.stroke();
+      break;
+    case "watergun":
+      ctx.fillStyle = "#39c2d7"; rr(-12, -4, 20, 8, 3); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ff8a3d"; rr(6, -6, 7, 5, 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#2e9e5b"; rr(-4, 4, 5, 8, 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ffd23e"; rr(-12, -8, 10, 4, 2); ctx.fill();
+      break;
+    case "yoyo":
+      ctx.fillStyle = "#b03a8c"; ctx.beginPath(); ctx.arc(0, 2, 9, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#e067c0"; ctx.beginPath(); ctx.arc(0, 2, 4.6, 0, 7); ctx.fill();
+      ctx.strokeStyle = "#eceff1"; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(0, -6); ctx.quadraticCurveTo(8, -13, 13, -11); ctx.stroke();
+      break;
+    case "dino":
+      ctx.fillStyle = "#4caf6d";
+      ctx.beginPath(); ctx.ellipse(-1, 3, 11, 7.4, 0, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(9, -4, 6, 5, 0.4, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-10, 1); ctx.lineTo(-17, -4); ctx.lineTo(-10, 6); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#ffd23e";
+      ctx.beginPath(); ctx.moveTo(-6, -3); ctx.lineTo(-3, -8); ctx.lineTo(0, -3); ctx.lineTo(3, -8); ctx.lineTo(6, -3); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#123"; ctx.beginPath(); ctx.arc(10.4, -5, 1.3, 0, 7); ctx.fill();
+      break;
+    case "racecar":
+      ctx.fillStyle = "#e23b3b"; rr(-13, -6, 26, 12, 4); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#b71c1c"; rr(-5, -9, 11, 6, 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#8be0ff"; rr(-3, -8, 6, 4, 1); ctx.fill();
+      ctx.fillStyle = "#22242a"; ctx.beginPath(); ctx.arc(-8, 6, 3.6, 0, 7); ctx.arc(8, 6, 3.6, 0, 7); ctx.fill();
+      ctx.fillStyle = "#ffd23e"; ctx.beginPath(); ctx.arc(11, -1, 1.8, 0, 7); ctx.fill();
+      break;
+  }
+  ctx.restore();
+}
+
+/* ---------------- The house ---------------- */
+var ROOM_FLOOR = {
+  kitchen: ["#77828d", "#6a757f"], dining: ["#6d4a2c", "#654628"],
+  bedroom: ["#4b3668", "#443060"], hallway: ["#5d3f22", "#553a1f"],
+  living: ["#77542f", "#6f4e2b"], foyer: ["#5f6b52", "#57634b"],
+  bathroom: ["#4d7a76", "#456f6b"], landing: ["#55565c", "#4d4e54"],
+  basement: ["#404048", "#3a3a42"]
+};
+function drawHouse(){
+  ctx.fillStyle = "#191024";
+  ctx.fillRect(0, 0, MW * TILE, MH * TILE);
+  var night = G.night;
+  for(var ty = 0; ty < MH; ty++){
+    for(var tx = 0; tx < MW; tx++){
+      var t = tileAt(tx, ty);
+      var x = tx * TILE, y = ty * TILE;
+      if(t === "#"){
+        ctx.fillStyle = "#2c1b45";
+        ctx.fillRect(x, y, TILE, TILE);
+        ctx.fillStyle = "#3a2560";
+        ctx.fillRect(x, y, TILE, 7);
+        ctx.fillStyle = "rgba(0,0,0,.28)";
+        ctx.fillRect(x, y + TILE - 5, TILE, 5);
+        continue;
+      }
+      var room = roomAt(tx, ty);
+      var pal = ROOM_FLOOR[room] || ROOM_FLOOR.living;
+      ctx.fillStyle = pal[(tx + ty) % 2];
+      ctx.fillRect(x, y, TILE, TILE);
+      if(room === "hallway" && ty >= 8){ /* runner rug */
+        ctx.fillStyle = "rgba(146,44,52,.5)";
+        ctx.fillRect(x, y + 6, TILE, TILE - 12);
+      }
+      if(room === "basement" && tx >= 25 && tx <= 28 && ty >= 15 && ty <= 17){
+        ctx.fillStyle = "rgba(94,44,110,.4)";
+        ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
+      }
+      if(t === ","){
+        ctx.strokeStyle = "rgba(30,18,6,.65)"; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(x + 6, y + 30); ctx.lineTo(x + 20, y + 24); ctx.lineTo(x + 34, y + 29); ctx.stroke();
+        ctx.fillStyle = "rgba(255,220,150,.14)";
+        ctx.fillRect(x, y, TILE, TILE);
+      }
+      if(t === "H") drawHideSpot(tx, ty, room);
+      if(t === "D") drawDoor(tx, ty, night);
+      if(t === "E") drawExit(tx, ty);
+      if(SOLID_TILES[t]) drawFurniture(t, tx, ty, room);
+    }
+  }
+}
+function drawHideSpot(tx, ty, room){
+  var x = tx * TILE, y = ty * TILE;
+  ctx.save();
+  if(room === "bedroom" && ty === 3){
+    /* under the bed: a dark skirt with two little shoes poking out */
+    ctx.fillStyle = "#1d1430"; ctx.fillRect(x + 1, y + 8, TILE - 2, TILE - 9);
+    ctx.fillStyle = "#ffd23e";
+    ctx.fillRect(x + 10, y + 30, 7, 5); ctx.fillRect(x + 23, y + 30, 7, 5);
+  } else if(room === "basement" || room === "landing"){
+    /* cardboard box */
+    ctx.fillStyle = "#b08954"; rr(x + 4, y + 9, TILE - 8, TILE - 11, 3); ctx.fill();
+    ctx.strokeStyle = "rgba(70,45,15,.7)"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#c49a63"; rr(x + 2, y + 4, TILE - 4, 9, 3); ctx.fill(); ctx.stroke();
+  } else {
+    /* wardrobe / pantry */
+    ctx.fillStyle = "#6e4525"; rr(x + 3, y + 1, TILE - 6, TILE - 2, 3); ctx.fill();
+    ctx.fillStyle = "#7d5029"; rr(x + 6, y + 4, TILE - 12, TILE - 8, 2); ctx.fill();
+    ctx.strokeStyle = "rgba(40,22,5,.8)"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x + TILE / 2, y + 4); ctx.lineTo(x + TILE / 2, y + TILE - 4); ctx.stroke();
+    ctx.fillStyle = "#ffb52e";
+    ctx.beginPath(); ctx.arc(x + TILE / 2 - 4, y + TILE / 2, 2, 0, 7); ctx.arc(x + TILE / 2 + 4, y + TILE / 2, 2, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawDoor(tx, ty, night){
+  var x = tx * TILE, y = ty * TILE;
+  var locked = doorLocked(tx, ty, night);
+  ctx.fillStyle = locked ? "#4c4438" : "#8a5a2b";
+  ctx.fillRect(x + 3, y + 3, TILE - 6, TILE - 6);
+  ctx.fillStyle = locked ? "#5d5344" : "#a06a34";
+  ctx.fillRect(x + 7, y + 7, TILE - 14, TILE - 14);
+  ctx.fillStyle = "#ffd23e";
+  ctx.beginPath(); ctx.arc(x + TILE - 10, y + TILE / 2, 2.6, 0, 7); ctx.fill();
+  if(locked){
+    ctx.fillStyle = "#ffb52e";
+    rr(x + 13, y + 17, 14, 12, 3); ctx.fill();
+    ctx.strokeStyle = "#ffb52e"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(x + 20, y + 17, 6, Math.PI, 0); ctx.stroke();
+  }
+}
+function drawExit(tx, ty){
+  var x = tx * TILE, y = ty * TILE;
+  var open = G.collected >= G.items.length && G.items.length > 0 && G.screen === "play";
+  ctx.fillStyle = open ? "#2e9e5b" : "#274435";
+  ctx.fillRect(x, y, TILE, TILE);
+  ctx.fillStyle = open ? "#38c172" : "#315744";
+  ctx.fillRect(x + 5, y + 2, TILE - 10, TILE - 6);
+  if(open && Math.sin(G.time * 6) > 0){
+    ctx.strokeStyle = "#b6ffcf"; ctx.lineWidth = 2.5;
+    ctx.strokeRect(x + 2, y + 2, TILE - 4, TILE - 4);
+  }
+  ctx.fillStyle = "#ffd23e";
+  ctx.beginPath(); ctx.arc(x + 10, y + TILE / 2, 2.6, 0, 7); ctx.fill();
+}
+function drawFurniture(t, tx, ty, room){
+  var x = tx * TILE, y = ty * TILE;
+  ctx.save();
+  switch(t){
+    case "K":
+      if(room === "bathroom"){
+        ctx.fillStyle = "#cfd8dc"; rr(x + 4, y + 6, TILE - 8, TILE - 12, 4); ctx.fill();
+        ctx.fillStyle = "#90a4ae"; ctx.beginPath(); ctx.ellipse(x + 20, y + 20, 9, 6, 0, 0, 7); ctx.fill();
+      } else {
+        ctx.fillStyle = "#7a4e22"; ctx.fillRect(x + 1, y + 8, TILE - 2, TILE - 9);
+        ctx.fillStyle = "#96662e"; ctx.fillRect(x + 1, y + 2, TILE - 2, 9);
+        ctx.fillStyle = "#5d3a16"; ctx.fillRect(x + 1, y + 22, TILE - 2, 2);
+      }
+      break;
+    case "R":
+      ctx.fillStyle = "#aebfc9"; rr(x + 4, y + 2, TILE - 8, TILE - 4, 3); ctx.fill();
+      ctx.fillStyle = "#8fa5b3"; ctx.fillRect(x + 4, y + 14, TILE - 8, 2.4);
+      ctx.fillStyle = "#546e7a"; ctx.fillRect(x + 9, y + 6, 3, 7); ctx.fillRect(x + 9, y + 19, 3, 9);
+      break;
+    case "U":
+      ctx.fillStyle = "#e8eef2"; rr(x + 2, y + 7, TILE - 4, TILE - 14, 10); ctx.fill();
+      ctx.fillStyle = "#7fc4de"; rr(x + 7, y + 11, TILE - 14, TILE - 22, 7); ctx.fill();
+      break;
+    case "T":
+      ctx.fillStyle = "#8a5a2b"; ctx.beginPath(); ctx.ellipse(x + 20, y + 20, 17, 13, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = "#a9743a"; ctx.beginPath(); ctx.ellipse(x + 20, y + 18, 14, 10, 0, 0, 7); ctx.fill();
+      break;
+    case "O":
+      ctx.fillStyle = "#7c2d3a"; rr(x + 1, y + 6, TILE - 2, TILE - 10, 7); ctx.fill();
+      ctx.fillStyle = "#933947"; rr(x + 5, y + 10, TILE - 10, TILE - 18, 5); ctx.fill();
+      ctx.strokeStyle = "rgba(0,0,0,.3)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x + 20, y + 11); ctx.lineTo(x + 20, y + TILE - 8); ctx.stroke();
+      break;
+    case "V":
+      ctx.fillStyle = "#4a3220"; ctx.fillRect(x + 1, y + 22, TILE - 2, TILE - 24);
+      ctx.fillStyle = "#14181f"; rr(x + 3, y + 3, TILE - 6, 19, 2); ctx.fill();
+      ctx.fillStyle = "#2c4a6b"; rr(x + 6, y + 6, TILE - 12, 13, 2); ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,.25)"; ctx.beginPath(); ctx.moveTo(x + 9, y + 17); ctx.lineTo(x + 17, y + 6); ctx.lineTo(x + 22, y + 6); ctx.lineTo(x + 14, y + 17); ctx.closePath(); ctx.fill();
+      break;
+    case "M":
+      ctx.fillStyle = "#eceff1"; rr(x + 2, y + 2, TILE - 4, 10, 3); ctx.fill();
+      ctx.fillStyle = "#31559e"; rr(x + 2, y + 10, TILE - 4, TILE - 12, 3); ctx.fill();
+      ctx.fillStyle = "#274a8a"; ctx.fillRect(x + 2, y + 24, TILE - 4, 3);
+      break;
+    case "X":
+      ctx.fillStyle = "#8a6134"; ctx.fillRect(x + 3, y + 4, TILE - 6, TILE - 8);
+      ctx.strokeStyle = "rgba(52,32,8,.75)"; ctx.lineWidth = 2.4;
+      ctx.strokeRect(x + 3, y + 4, TILE - 6, TILE - 8);
+      ctx.beginPath(); ctx.moveTo(x + 3, y + 4); ctx.lineTo(x + TILE - 3, y + TILE - 4);
+      ctx.moveTo(x + TILE - 3, y + 4); ctx.lineTo(x + 3, y + TILE - 4); ctx.stroke();
+      break;
+    case "G":
+      ctx.fillStyle = "#5a5a64"; ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = "#6d6d78"; ctx.fillRect(x, y, TILE, 9);
+      ctx.fillStyle = "#494951"; ctx.fillRect(x, y + 20, TILE, 9);
+      ctx.fillStyle = "#ffb52e";
+      ctx.beginPath(); ctx.moveTo(x + 20, y + 12); ctx.lineTo(x + 14, y + 20); ctx.lineTo(x + 26, y + 20); ctx.closePath(); ctx.fill();
+      break;
+  }
+  ctx.restore();
+}
+
+/* ---------------- Characters ---------------- */
+function drawKid(x, y){
+  ctx.save(); ctx.translate(x, y);
+  if(player.hidden) ctx.globalAlpha = 0.35;
+  if(player.sneaking) ctx.scale(1, 0.84);
+  ctx.fillStyle = "rgba(0,0,0,.3)";
+  ctx.beginPath(); ctx.ellipse(0, 13, 12, 4.4, 0, 0, 7); ctx.fill();
+  var bob = player.moving ? Math.sin(G.time * 14) * 1.6 : 0;
+  ctx.fillStyle = "#31456e";
+  ctx.fillRect(-8, 6 + Math.max(0, bob), 6, 8);
+  ctx.fillRect(2, 6 + Math.max(0, -bob), 6, 8);
+  ctx.fillStyle = "#ffd23e";                       /* the famous yellow hoodie */
+  ctx.beginPath(); ctx.arc(0, 0, 12, 0, 7); ctx.fill();
+  ctx.fillStyle = "#f0b41e";
+  ctx.beginPath(); ctx.arc(Math.cos(player.facing) * 5, Math.sin(player.facing) * 5 - 2, 6.4, 0, 7); ctx.fill();
+  ctx.fillStyle = "#e23b3b";                       /* backpack */
+  ctx.beginPath(); ctx.arc(-Math.cos(player.facing) * 6, -Math.sin(player.facing) * 6 + 2, 5.4, 0, 7); ctx.fill();
+  ctx.fillStyle = "#f2c184";
+  ctx.beginPath(); ctx.arc(0, -4, 7.4, 0, 7); ctx.fill();
+  ctx.fillStyle = "#5a3a16";
+  ctx.beginPath(); ctx.arc(0, -6.4, 7, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = "#20242a";
+  ctx.beginPath(); ctx.arc(Math.cos(player.facing) * 3.4, -4 + Math.sin(player.facing) * 2, 1.5, 0, 7); ctx.fill();
+  ctx.restore();
+  if(player.hidden){
+    txt("HIDDEN", x, y - 30, 11, "#b6ffcf", "center");
+  }
+}
+function drawGrumbFigure(x, y, s, angry){
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.fillStyle = "rgba(0,0,0,.32)";
+  ctx.beginPath(); ctx.ellipse(0, 15, 14, 5, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "#2c2f38";
+  ctx.fillRect(-10, 6, 7.4, 10); ctx.fillRect(3, 6, 7.4, 10);
+  ctx.fillStyle = "#6e2434";                       /* the cardigan of doom */
+  rr(-14, -8, 28, 20, 7); ctx.fill();
+  ctx.fillStyle = "#84303f";
+  rr(-11, -8, 22, 20, 6); ctx.fill();
+  ctx.fillStyle = "#ffd23e";
+  ctx.beginPath(); ctx.arc(0, -2, 1.7, 0, 7); ctx.arc(0, 4, 1.7, 0, 7); ctx.fill();
+  ctx.fillStyle = "#eec39b";
+  ctx.beginPath(); ctx.arc(0, -19, 10.6, 0, 7); ctx.fill();
+  ctx.fillStyle = "#f4f6f7";                       /* side hair puffs — bald on top, proud of it */
+  ctx.beginPath(); ctx.arc(-10, -21, 4.4, 0, 7); ctx.arc(10, -21, 4.4, 0, 7); ctx.fill();
+  ctx.strokeStyle = "#37474f"; ctx.lineWidth = 1.7; /* glasses */
+  ctx.beginPath(); ctx.arc(-5, -19, 4.6, 0, 7); ctx.arc(5, -19, 4.6, 0, 7); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-0.6, -19); ctx.lineTo(0.6, -19); ctx.stroke();
+  ctx.fillStyle = "#263238";
+  var look = (grumb && grumb.x === x) ? Math.cos(grumb.facing) * 1.8 : 0;
+  ctx.beginPath(); ctx.arc(-5 + look, -19, 1.5, 0, 7); ctx.arc(5 + look, -19, 1.5, 0, 7); ctx.fill();
+  ctx.strokeStyle = "#eceff1"; ctx.lineWidth = 2.6; /* the mustache */
+  ctx.beginPath(); ctx.ellipse(0, -11.4, 7.6, 3.2, 0, 0.15, Math.PI - 0.15); ctx.stroke();
+  ctx.strokeStyle = "#4e342e"; ctx.lineWidth = 2.2; /* brows */
+  if(angry){
+    ctx.beginPath(); ctx.moveTo(-9, -27); ctx.lineTo(-1.6, -24.4); ctx.moveTo(9, -27); ctx.lineTo(1.6, -24.4); ctx.stroke();
+    ctx.fillStyle = "#5d1a24";
+    ctx.beginPath(); ctx.ellipse(0, -7.6, 3.4, 2.6, 0, 0, 7); ctx.fill();
+  } else {
+    ctx.beginPath(); ctx.moveTo(-9, -25.6); ctx.lineTo(-1.6, -24.8); ctx.moveTo(9, -25.6); ctx.lineTo(1.6, -24.8); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawGrumbles(){
+  drawGrumbFigure(grumb.x, grumb.y, 1.12, grumb.state === "chase");
+  if(grumb.bubble && G.time < grumb.bubbleUntil){
+    ctx.fillStyle = "#fff6e3";
+    rr(grumb.x - 13, grumb.y - 62, 26, 22, 6); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(grumb.x - 4, grumb.y - 40); ctx.lineTo(grumb.x + 4, grumb.y - 40); ctx.lineTo(grumb.x, grumb.y - 33); ctx.closePath(); ctx.fill();
+    txt(grumb.bubble, grumb.x, grumb.y - 50, 16, grumb.bubble === "!" ? "#e23b3b" : "#37474f", "center");
+  }
+}
+function drawCat(){
+  if(!cat.active) return;
+  ctx.save(); ctx.translate(cat.x, cat.y);
+  ctx.fillStyle = "rgba(0,0,0,.28)";
+  ctx.beginPath(); ctx.ellipse(0, 8, 11, 3.6, 0, 0, 7); ctx.fill();
+  var sleeping = cat.state === "sleep";
+  ctx.scale(cat.facing, 1);
+  ctx.strokeStyle = "#e07f2e"; ctx.lineWidth = 3.4;
+  ctx.beginPath(); ctx.moveTo(-9, 2); ctx.quadraticCurveTo(-16, -4, -13, -10 + Math.sin(G.time * 3) * 1.6); ctx.stroke();
+  ctx.fillStyle = "#f59e42";
+  ctx.beginPath(); ctx.ellipse(0, 2, 11, sleeping ? 5.4 : 7, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(9, -3, 6.4, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(4.6, -8); ctx.lineTo(6, -13); ctx.lineTo(8.6, -8.6); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(10.6, -8.8); ctx.lineTo(13, -12.6); ctx.lineTo(14, -7.6); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "#c96a1e"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-4, -3); ctx.lineTo(-3, 6); ctx.moveTo(1, -4); ctx.lineTo(2, 6); ctx.stroke();
+  ctx.fillStyle = "#263238";
+  if(sleeping){ ctx.fillRect(6.6, -3.6, 5, 1.7); }
+  else ctx.beginPath(), ctx.arc(10.4, -3.4, 1.4, 0, 7), ctx.fill();
+  ctx.restore();
+  if(sleeping){
+    txt("Z", cat.x + 12, cat.y - 18 + Math.sin(G.time * 2) * 2, 12, "#bcd7ff", "center");
+    txt("z", cat.x + 19, cat.y - 27 + Math.sin(G.time * 2 + 1) * 2, 9, "#bcd7ff", "center");
+  }
+  if(G.time < cat.bubbleUntil){
+    ctx.fillStyle = "#fff6e3";
+    rr(cat.x - 30, cat.y - 44, 60, 20, 6); ctx.fill();
+    txt("MEOW!", cat.x, cat.y - 33, 12, "#e07f2e", "center");
+  }
+}
+function drawCone(){
+  var gx = grumb.x, gy = grumb.y;
+  var chasing = grumb.state === "chase";
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(gx, gy);
+  var rays = 26;
+  for(var i = 0; i <= rays; i++){
+    var a = grumb.facing - CONE_HALF + (2 * CONE_HALF) * (i / rays);
+    var d = 0;
+    while(d < CONE_RANGE){
+      d += 7;
+      var px = gx + Math.cos(a) * d, py = gy + Math.sin(a) * d;
+      if(blocksSight(Math.floor(px / TILE), Math.floor(py / TILE))){ break; }
+    }
+    ctx.lineTo(gx + Math.cos(a) * d, gy + Math.sin(a) * d);
+  }
+  ctx.closePath();
+  var grad = ctx.createRadialGradient(gx, gy, 10, gx, gy, CONE_RANGE);
+  if(chasing){ grad.addColorStop(0, "rgba(255,70,50,.34)"); grad.addColorStop(1, "rgba(255,70,50,.05)"); }
+  else { grad.addColorStop(0, "rgba(255,213,79,.30)"); grad.addColorStop(1, "rgba(255,213,79,.04)"); }
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.restore();
+}
+function drawItems(){
+  for(var i = 0; i < G.items.length; i++){
+    var it = G.items[i];
+    if(it.got) continue;
+    var bobY = Math.sin(G.time * 3 + it.bob) * 3;
+    var pulse = 13 + Math.sin(G.time * 4 + it.bob) * 2.4;
+    ctx.fillStyle = "rgba(255,181,46,.22)";
+    ctx.beginPath(); ctx.arc(it.x, it.y + bobY, pulse + 7, 0, 7); ctx.fill();
+    ctx.fillStyle = "rgba(255,213,79,.4)";
+    ctx.beginPath(); ctx.arc(it.x, it.y + bobY, pulse, 0, 7); ctx.fill();
+    drawToy(it.toy.id, it.x, it.y + bobY, 32);
+  }
+}
+
+/* ---------------- HUD ---------------- */
+function fmtTime(sec){
+  sec = Math.max(0, Math.floor(sec));
+  return ((sec / 60) | 0) + ":" + ("0" + (sec % 60)).slice(-2);
+}
+function drawHUD(){
+  var grad = ctx.createLinearGradient(0, 0, 0, HUD_H);
+  grad.addColorStop(0, "#3d1e5c"); grad.addColorStop(1, "#241038");
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, CW, HUD_H);
+  ctx.fillStyle = "#ffb52e"; ctx.fillRect(0, HUD_H - 3, CW, 3);
+  txt("NIGHT " + G.night, 18, HUD_H / 2, 25, "#ffb52e", "left");
+  /* toy shelf */
+  var ix = 168;
+  for(var i = 0; i < G.items.length; i++){
+    var it = G.items[i];
+    ctx.save();
+    if(!it.got) ctx.globalAlpha = 0.3;
+    drawToy(it.toy.id, ix + 13, HUD_H / 2, 25);
+    ctx.restore();
+    ix += 30;
+  }
+  txt(G.collected + "/" + G.items.length, ix + 8, HUD_H / 2, 19, "#fff6e3", "left");
+  /* suspicion eye */
+  var ex = CW / 2 - 150, ey = HUD_H / 2;
+  ctx.strokeStyle = "#fff6e3"; ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.ellipse(ex, ey, 15, 9, 0, 0, 7); ctx.stroke();
+  var sus = Math.max(0, Math.min(100, grumb.suspicion));
+  ctx.fillStyle = sus > 66 ? "#ff5347" : (sus > 33 ? "#ffb52e" : "#7dd069");
+  ctx.beginPath(); ctx.arc(ex, ey, 3 + sus / 100 * 4.4, 0, 7); ctx.fill();
+  ctx.fillStyle = "rgba(255,246,227,.16)";
+  rr(ex + 26, ey - 8, 190, 16, 8); ctx.fill();
+  ctx.fillStyle = sus > 66 ? "#ff5347" : (sus > 33 ? "#ffb52e" : "#7dd069");
+  if(sus > 0.5) { rr(ex + 26, ey - 8, 190 * sus / 100, 16, 8); ctx.fill(); }
+  if(grumb.state === "chase" && Math.sin(G.time * 10) > -0.2)
+    txt("SPOTTED!", ex + 248, ey, 20, "#ff5347", "left");
+  /* timer + buttons */
+  txt(fmtTime(G.nightTime), CW - 196, HUD_H / 2, 22, "#fff6e3", "right");
+  ctx.fillStyle = "#2a1440"; rr(CW - 118, 10, 46, 36, 9); ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = "#ffb52e"; ctx.stroke();
+  drawSpeaker(CW - 95, HUD_H / 2, settings.muted);
+  G.buttons.push({ x: CW - 118, y: 10, w: 46, h: 36, action: actMute });
+  ctx.fillStyle = "#2a1440"; rr(CW - 62, 10, 46, 36, 9); ctx.fill();
+  ctx.strokeStyle = "#ffb52e"; ctx.stroke();
+  ctx.fillStyle = "#fff6e3";
+  ctx.fillRect(CW - 46, 20, 5.4, 16); ctx.fillRect(CW - 36, 20, 5.4, 16);
+  G.buttons.push({ x: CW - 62, y: 10, w: 46, h: 36, action: function(){ G.screen = "pause"; Snd.click(); } });
+}
+function drawSpeaker(cx, cy, muted){
+  ctx.fillStyle = "#fff6e3";
+  ctx.beginPath();
+  ctx.moveTo(cx - 9, cy - 3.4); ctx.lineTo(cx - 4.4, cy - 3.4); ctx.lineTo(cx + 1, cy - 8.6);
+  ctx.lineTo(cx + 1, cy + 8.6); ctx.lineTo(cx - 4.4, cy + 3.4); ctx.lineTo(cx - 9, cy + 3.4);
+  ctx.closePath(); ctx.fill();
+  if(muted){
+    ctx.strokeStyle = "#ff5347"; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(cx + 4, cy - 6); ctx.lineTo(cx + 12, cy + 6);
+    ctx.moveTo(cx + 12, cy - 6); ctx.lineTo(cx + 4, cy + 6); ctx.stroke();
+  } else {
+    ctx.strokeStyle = "#fff6e3"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx + 4, cy, 5.6, -0.9, 0.9); ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx + 4, cy, 9, -0.9, 0.9); ctx.stroke();
+  }
+}
+function drawToast(){
+  if(!G.toast || G.time >= G.toastUntil) return;
+  ctx.font = "800 19px 'Trebuchet MS','Segoe UI',Verdana,sans-serif";
+  var w = ctx.measureText(G.toast).width + 36;
+  ctx.fillStyle = "rgba(20,8,36,.88)";
+  rr((CW - w) / 2, HUD_H + 12, w, 36, 18); ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = "#ffb52e"; ctx.stroke();
+  txt(G.toast, CW / 2, HUD_H + 31, 19, "#fff6e3", "center");
+}
+function drawTouchControls(){
+  /* joystick */
+  ctx.fillStyle = "rgba(255,246,227,.13)";
+  ctx.beginPath(); ctx.arc(joyBase.x, joyBase.y, 56, 0, 7); ctx.fill();
+  ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,181,46,.5)"; ctx.stroke();
+  ctx.fillStyle = "rgba(255,181,46,.55)";
+  ctx.beginPath(); ctx.arc(joyBase.x + joyVec.x * 38, joyBase.y + joyVec.y * 38, 25, 0, 7); ctx.fill();
+  /* run + sneak toggles */
+  ctx.fillStyle = touchRun ? "rgba(255,181,46,.9)" : "rgba(42,20,64,.75)";
+  ctx.beginPath(); ctx.arc(RUN_BTN.x, RUN_BTN.y, RUN_BTN.r, 0, 7); ctx.fill();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = "#ffb52e"; ctx.stroke();
+  txt("RUN", RUN_BTN.x, RUN_BTN.y, 19, touchRun ? "#2a1440" : "#fff6e3", "center");
+  ctx.fillStyle = touchSneak ? "rgba(125,208,105,.9)" : "rgba(42,20,64,.75)";
+  ctx.beginPath(); ctx.arc(SNEAK_BTN.x, SNEAK_BTN.y, SNEAK_BTN.r, 0, 7); ctx.fill();
+  ctx.strokeStyle = "#7dd069"; ctx.stroke();
+  txt("SNEAK", SNEAK_BTN.x, SNEAK_BTN.y, 14, touchSneak ? "#12300f" : "#fff6e3", "center");
+}
+
+/* ---------------- Screens ---------------- */
+function drawTitle(){
+  ctx.fillStyle = "rgba(12,5,24,.45)";
+  ctx.fillRect(0, 0, CW, CH);
+  drawGrumbFigure(196, 356, 3.1, false);
+  drawKidFigureStill(1084, 356, 3.1);
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,.7)"; ctx.shadowBlur = 0; ctx.shadowOffsetY = 6;
+  txt("MR. GRUMBLES", CW / 2, 168, 92, "#ffb52e", "center", "900");
+  ctx.restore();
+  txt("T A K E   B A C K   Y O U R   T O Y S !", CW / 2, 232, 30, "#fff6e3", "center");
+  txt("He confiscates every toy that lands in his yard. Tonight, you're taking them back.", CW / 2, 276, 19, "#cdbcf0", "center", "700");
+
+  /* night selector */
+  var selY = 330;
+  btn(CW / 2 - 190, selY, 62, 52, "◀", function(){
+    G.selectedNight = Math.max(1, G.selectedNight - 1); Snd.click();
+  }, { size: 24 });
+  txt("NIGHT " + G.selectedNight, CW / 2, selY + 27, 34, "#fff6e3", "center");
+  var selMax = Math.max(3, progress.highest);
+  btn(CW / 2 + 128, selY, 62, 52, "▶", function(){
+    G.selectedNight = Math.min(selMax, G.selectedNight + 1); Snd.click();
+  }, { size: 24 });
+  var lockedSel = G.selectedNight >= 4 && !MrGrumblesUnlock.isUnlocked();
+  txt(lockedSel ? "Nights 1–3 are free — this one needs the unlock"
+                : (G.selectedNight <= 3 ? "Free night" : "Unlocked — good hunting"),
+      CW / 2, selY + 76, 16, "#cdbcf0", "center", "700");
+
+  btn(CW / 2 - 170, 452, 340, 68, lockedSel ? "🔒 NIGHT " + G.selectedNight + " — $4.99" : "▶  SNEAK IN", actPlay,
+      { bg: "#ffb52e", bg2: "#e8940f", fg: "#2a1440", border: "#ffe1a1", size: 27 });
+  btn(CW / 2 - 170, 536, 340, 54, "HOW TO PLAY", actHowto, { size: 20 });
+  btn(CW / 2 - 170, 602, 340, 54, settings.muted ? "SOUND: OFF" : "SOUND: ON", actMute, { size: 20 });
+  if(!MrGrumblesUnlock.isUnlocked()){
+    btn(CW / 2 - 170, 668, 340, 54, "UNLOCK EVERY NIGHT — $4.99", actUnlock,
+        { bg: "#2e9e5b", bg2: "#1f7a44", border: "#7dd069", size: 18 });
+  } else {
+    txt("✓ FULL GAME UNLOCKED — every night, forever", CW / 2, 696, 18, "#7dd069", "center");
+  }
+  if(progress.highest > 1)
+    txt("Highest night reached: " + (progress.highest - 1) + " cleared  •  Total busts: " + progress.caught, CW / 2, 748, 15, "#9d8bc7", "center", "700");
+  txt("An original game. Free Nights 1–3. One-time unlock — no subscriptions, no ads.", CW / 2, 800, 15, "#9d8bc7", "center", "700");
+}
+function drawKidFigureStill(x, y, s){
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.fillStyle = "rgba(0,0,0,.3)";
+  ctx.beginPath(); ctx.ellipse(0, 13, 12, 4.4, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "#31456e"; ctx.fillRect(-8, 6, 6, 8); ctx.fillRect(2, 6, 6, 8);
+  ctx.fillStyle = "#ffd23e"; ctx.beginPath(); ctx.arc(0, 0, 12, 0, 7); ctx.fill();
+  ctx.fillStyle = "#e23b3b"; ctx.beginPath(); ctx.arc(-6, 2, 5.4, 0, 7); ctx.fill();
+  ctx.fillStyle = "#f2c184"; ctx.beginPath(); ctx.arc(0, -4, 7.4, 0, 7); ctx.fill();
+  ctx.fillStyle = "#5a3a16"; ctx.beginPath(); ctx.arc(0, -6.4, 7, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = "#20242a"; ctx.beginPath(); ctx.arc(3, -4, 1.5, 0, 7); ctx.fill();
+  ctx.restore();
+}
+function drawHowto(){
+  var p = panel(760, 560);
+  txt("HOW TO SNEAK", p.x + p.w / 2, p.y + 48, 36, "#ffb52e", "center");
+  var lines = [
+    "Mr. Grumbles confiscates every toy that lands in his yard.",
+    "Sneak into his house, grab your toys back, and slip out",
+    "the front door. If he catches you — night over.",
+    "",
+    "MOVE — WASD / arrow keys, tap-and-hold, or the joystick.",
+    "RUN — hold SHIFT (fast, but he HEARS running).",
+    "SNEAK — hold C (slow, quiet, harder to spot).",
+    "",
+    "His yellow light is his eyesight. Cross it and his",
+    "suspicion meter fills — faster up close. Full meter = CHASE.",
+    "HIDE in wardrobes, under the bed, or in boxes to break",
+    "his line of sight. Squeaky floorboards betray you.",
+    "From Night 4, beware Biscuit the cat. He snitches.",
+    "",
+    "Nights 1–3 are free. Night 4 and beyond — endless,",
+    "faster, meaner — open with the one-time $4.99 unlock."
+  ];
+  for(var i = 0; i < lines.length; i++)
+    txt(lines[i], p.x + p.w / 2, p.y + 96 + i * 26, 18, "#fff6e3", "center", "700");
+  btn(p.x + p.w / 2 - 110, p.y + p.h - 76, 220, 52, "GOT IT", actTitle, { size: 20 });
+}
+function newRoomNote(n){
+  if(n === 1) return "Your first night. He patrols slow. Learn the house.";
+  if(n === 2) return "NEW ROOMS: the bedroom and bathroom are unlocked.";
+  if(n === 3) return "NEW ROOM: the basement. That's where the good toys are.";
+  if(n === 4) return "NEW TROUBLE: Biscuit the cat is on patrol. He WILL snitch.";
+  if(n === 5) return "He's faster tonight. The floorboards feel squeakier too.";
+  if(n === 6) return "NEW: he's started CHECKING hiding spots. Don't linger.";
+  return "Same house. Angrier man. More toys.";
+}
+function drawIntro(){
+  ctx.fillStyle = "rgba(12,5,24,.55)";
+  ctx.fillRect(0, 0, CW, CH);
+  var p = panel(660, 470);
+  txt("NIGHT " + G.night, p.x + p.w / 2, p.y + 62, 54, "#ffb52e", "center", "900");
+  wrapText(nightLine(G.night), p.x + p.w / 2, p.y + 122, 560, 20, "#fff6e3", 27);
+  txt(newRoomNote(G.night), p.x + p.w / 2, p.y + 186, 17, "#7dd069", "center", "700");
+  txt("TOYS TO RECLAIM: " + G.items.length, p.x + p.w / 2, p.y + 232, 19, "#cdbcf0", "center");
+  var totalW = G.items.length * 46;
+  for(var i = 0; i < G.items.length; i++)
+    drawToy(G.items[i].toy.id, p.x + p.w / 2 - totalW / 2 + 23 + i * 46, p.y + 282, 38);
+  txt("Grab them all, then slip out the front door.", p.x + p.w / 2, p.y + 336, 17, "#cdbcf0", "center", "700");
+  btn(p.x + p.w / 2 - 150, p.y + p.h - 92, 300, 58, "START SNEAKING", actStart,
+      { bg: "#ffb52e", bg2: "#e8940f", fg: "#2a1440", border: "#ffe1a1", size: 23 });
+}
+function drawPause(){
+  var p = panel(430, 452);
+  txt("PAUSED", p.x + p.w / 2, p.y + 54, 38, "#ffb52e", "center");
+  txt("He's still in there. Waiting.", p.x + p.w / 2, p.y + 94, 16, "#cdbcf0", "center", "700");
+  btn(p.x + 55, p.y + 122, 320, 54, "▶  KEEP SNEAKING", function(){ G.screen = "play"; Snd.click(); }, { size: 20 });
+  btn(p.x + 55, p.y + 188, 320, 54, "RESTART NIGHT", actRetry, { size: 20 });
+  btn(p.x + 55, p.y + 254, 320, 54, settings.muted ? "SOUND: OFF" : "SOUND: ON", actMute, { size: 20 });
+  btn(p.x + 55, p.y + 320, 320, 54, "QUIT TO TITLE", actTitle, { size: 20 });
+}
+function drawCaught(){
+  ctx.fillStyle = "rgba(30,2,8,.5)";
+  ctx.fillRect(0, 0, CW, CH);
+  var p = panel(640, 420);
+  txt("BUSTED!", p.x + p.w / 2, p.y + 64, 56, "#ff5347", "center", "900");
+  drawGrumbFigure(p.x + p.w / 2, p.y + 148, 2.2, true);
+  var used = wrapText(G.caughtLine, p.x + p.w / 2, p.y + 216, 540, 21, "#fff6e3", 29);
+  txt("You lasted " + fmtTime(G.nightTime) + "  •  Toys grabbed: " + G.collected + "/" + G.items.length,
+      p.x + p.w / 2, p.y + 226 + used * 29, 18, "#cdbcf0", "center", "700");
+  btn(p.x + 60, p.y + p.h - 84, 240, 56, "TRY AGAIN", actRetry,
+      { bg: "#ffb52e", bg2: "#e8940f", fg: "#2a1440", border: "#ffe1a1", size: 21 });
+  btn(p.x + p.w - 300, p.y + p.h - 84, 240, 56, "TITLE", actTitle, { size: 21 });
+}
+function drawWin(){
+  ctx.fillStyle = "rgba(6,24,10,.45)";
+  ctx.fillRect(0, 0, CW, CH);
+  var p = panel(640, 452);
+  txt("CLEAN GETAWAY!", p.x + p.w / 2, p.y + 60, 46, "#7dd069", "center", "900");
+  drawKidFigureStill(p.x + p.w / 2, p.y + 138, 2.2);
+  var line = WIN_LINES[G.night % WIN_LINES.length];
+  var used = wrapText(line, p.x + p.w / 2, p.y + 198, 540, 20, "#fff6e3", 28);
+  var best = progress.bestTimes[String(G.night)];
+  txt("Night " + G.night + " cleared in " + fmtTime(G.nightTime) +
+      "  •  Spotted " + G.spotted + (G.spotted === 1 ? " time" : " times") +
+      (best ? "  •  Best: " + fmtTime(best) : ""),
+      p.x + p.w / 2, p.y + 208 + used * 28, 18, "#cdbcf0", "center", "700");
+  var nextLocked = (G.night + 1) >= 4 && !MrGrumblesUnlock.isUnlocked();
+  btn(p.x + 60, p.y + p.h - 88, 250, 58, nextLocked ? "🔒 NIGHT " + (G.night + 1) : "NIGHT " + (G.night + 1) + "  ▶", actNext,
+      { bg: "#ffb52e", bg2: "#e8940f", fg: "#2a1440", border: "#ffe1a1", size: 21 });
+  btn(p.x + p.w - 310, p.y + p.h - 88, 250, 58, "TITLE", actTitle, { size: 21 });
+}
+function drawPaywall(){
+  ctx.fillStyle = "rgba(12,5,24,.55)";
+  ctx.fillRect(0, 0, CW, CH);
+  var p = panel(640, 446);
+  txt("NIGHT " + G.pendingNight + " IS LOCKED", p.x + p.w / 2, p.y + 60, 38, "#ffb52e", "center", "900");
+  var lines = [
+    "Nights 1–3 are free, forever — no ads, no funny business.",
+    "",
+    "The full game unlocks EVERY night after that: endless",
+    "nights, more toys, a faster Mr. Grumbles, Biscuit the",
+    "cat, and hiding spots that don't stay safe for long.",
+    "",
+    "One price. One time. Yours forever."
+  ];
+  for(var i = 0; i < lines.length; i++)
+    txt(lines[i], p.x + p.w / 2, p.y + 112 + i * 27, 19, "#fff6e3", "center", "700");
+  btn(p.x + p.w / 2 - 160, p.y + p.h - 158, 320, 58, "UNLOCK — $4.99 ONE TIME", actUnlock,
+      { bg: "#2e9e5b", bg2: "#1f7a44", border: "#7dd069", size: 21 });
+  btn(p.x + p.w / 2 - 110, p.y + p.h - 84, 220, 50, "NOT NOW", actTitle, { size: 19 });
+}
+
+/* ---------------- Draw dispatch + main loop ---------------- */
+function draw(){
+  G.buttons = [];
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#12081f";
+  ctx.fillRect(0, 0, CW, CH);
+  ctx.save();
+  if(G.shake > 0) ctx.translate((Math.random() - 0.5) * G.shake, (Math.random() - 0.5) * G.shake);
+  ctx.translate(0, HUD_H);
+  drawHouse();
+  if(G.screen !== "title" && G.screen !== "howto"){
+    drawItems();
+    drawCone();
+    drawCat();
+    drawKid(player.x, player.y);
+    drawGrumbles();
+  }
+  ctx.restore();
+  if(G.screen === "play"){ drawHUD(); drawToast(); if(touchUsed) drawTouchControls(); }
+  if(G.screen === "pause"){ drawHUD(); drawPause(); }
+  else if(G.screen === "title") drawTitle();
+  else if(G.screen === "howto") drawHowto();
+  else if(G.screen === "intro") drawIntro();
+  else if(G.screen === "caught") drawCaught();
+  else if(G.screen === "win") drawWin();
+  else if(G.screen === "paywall") drawPaywall();
+}
+var lastT = 0;
+function frame(ts){
+  window.requestAnimationFrame(frame);
+  var dt = Math.min(0.033, ((ts - lastT) / 1000) || 0.016);
+  lastT = ts;
+  update(dt);
+  draw();
+}
+window.requestAnimationFrame(frame);
+
+/* ---------------- 10. Debug handle (automated play-testing) ---------------- */
+window.__MG = {
+  G: G, player: player, grumb: grumb, cat: cat,
+  progress: progress, settings: settings,
+  startNight: startNight, tryStartNight: tryStartNight,
+  actStart: actStart, actPlay: actPlay,
+  unlock: MrGrumblesUnlock,
+  nightConfig: nightConfig,
+  version: "1.0.0"
+};
+</script>
+</body>
+</html>
